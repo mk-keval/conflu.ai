@@ -477,7 +477,261 @@ UNUSED, not audited (no app/script/test callers found for `infrastructure/backte
 
 ## A2 Analytics, validation and live sizing
 
-pending
+### Part 1 — Analytics / validation (C13, C14, C16, C17, C18, C19, C20, C21)
+
+#### backtest/metrics.py
+
+| Check | Verdict | Severity | Evidence (file:line) | Effect / what is unclear |
+|---|---|---|---|---|
+| C13 | UNCLEAR | HIGH | `metrics.py:26-55` | Sharpe/Sortino/Calmar/CAGR/expectancy/profit_factor/sqn are extracted from vectorbt `portfolio.stats()` via `_safe_get` (`sharpe_ratio`, etc.); the formula is not implemented here. A test comparing output against daily-equity-return Sharpe would settle it. |
+| C14 | UNCLEAR | MEDIUM | `metrics.py:26-55` | CAGR is taken from vectorbt stats (`"cagr"`); computation (calendar time vs bar-count) is not visible in this module. |
+| C16 | N/A | - | `metrics.py` | No p-value calculation. |
+| C17 | N/A | - | `metrics.py` | No bootstrap/Monte Carlo. |
+| C18 | N/A | - | `metrics.py` | No optimization/sweep. |
+| C19 | N/A | - | `metrics.py` | No walk-forward. |
+| C20 | N/A | - | `metrics.py` | No regime labeling. |
+| C21 | UNCLEAR | LOW | `metrics.py:26-55` | Returns metric values without validity labels; upstream callers may present them as authoritative. |
+
+```py
+# metrics.py:38-55
+metrics = Metrics(
+    sharpe=self._safe_get(portfolio_stats, "sharpe_ratio"),
+    sortino=self._safe_get(portfolio_stats, "sortino_ratio"),
+    calmar=self._safe_get(portfolio_stats, "calmar_ratio"),
+    max_dd=self._safe_get(portfolio_stats, "max_drawdown"),
+    win_rate=self._safe_get(portfolio_stats, "win_rate"),
+    expectancy=self._safe_get(portfolio_stats, "expectancy"),
+    profit_factor=self._safe_get(portfolio_stats, "profit_factor"),
+    sqn=self._safe_get(portfolio_stats, "sqn"),
+    cagr=self._safe_get(portfolio_stats, "cagr"),
+    ulcer=ulcer,
+)
+```
+
+#### backtest/monte_carlo.py
+
+| Check | Verdict | Severity | Evidence (file:line) | Effect / what is unclear |
+|---|---|---|---|---|
+| C13 | NOT PRESENT | - | `monte_carlo.py:147-156` | Per-path Sharpe is computed from daily returns: `sqrt(252) * mean(path_returns) / std(path_returns)`. |
+| C14 | CONFIRMED | MEDIUM | `monte_carlo.py:158-159` | CAGR uses bar-count style `252.0 / max(len(path_returns), 1)` (`(path[-1]/path[0])**(252.0/max(len(path_returns),1)) - 1.0`), not elapsed calendar years. |
+| C16 | N/A | - | `monte_carlo.py` | No p-value. |
+| C17 | CONFIRMED | HIGH | `monte_carlo.py:96-127`, `monte_carlo.py:185-220` | Simulation does not use the base backtest's actual daily returns; it generates synthetic returns (`_generate_synthetic_returns`) and bootstraps those (`rng` seeded fixed 42). This breaks the stated purpose (“simulate alternative equity paths from a base backtest's daily returns”) and makes results non-representative of the strategy. |
+| C18 | N/A | - | `monte_carlo.py` | No parameter optimization. |
+| C19 | N/A | - | `monte_carlo.py` | No walk-forward. |
+| C20 | N/A | - | `monte_carlo.py` | No regime labeling. |
+| C21 | CONFIRMED | MEDIUM | `monte_carlo.py:1-5`, `monte_carlo.py:96-106` | Docstring claims resampling from base backtest daily returns, but code generates synthetic returns; users can interpret output as strategy Monte Carlo evidence. |
+
+```py
+# monte_carlo.py:96-117
+# Generate synthetic daily returns for simulation
+# Phase 4: use lognormal distribution calibrated to typical equity returns
+n_days = 252 * 3  # Simulate 3 years of daily data
+daily_returns = self._generate_synthetic_returns(n_days)
+...
+rng = np.random.default_rng(seed=42)
+indices = rng.integers(0, len(daily_returns), size=(n_paths, n_days))
+samples = daily_returns[indices]
+```
+
+```py
+# monte_carlo.py:158-159
+cagr = float((path[-1] / path[0]) ** (252.0 / max(len(path_returns), 1)) - 1.0)
+```
+
+#### backtest/walk_forward.py
+
+| Check | Verdict | Severity | Evidence (file:line) | Effect / what is unclear |
+|---|---|---|---|---|
+| C13 | N/A | - | `walk_forward.py` | No Sharpe formula (delegates/placeholder metrics). |
+| C14 | N/A | - | `walk_forward.py` | No CAGR calculation. |
+| C16 | N/A | - | `walk_forward.py` | No p-value. |
+| C17 | N/A | - | `walk_forward.py` | No bootstrap/MC. |
+| C18 | CONFIRMED | MEDIUM | `walk_forward.py:106-137` | Grid-searches all parameter combinations (`itertools.product`) with no max-trial/timeout guard in this module; trial count is not recorded in result. |
+| C19 | CONFIRMED | HIGH | `walk_forward.py:149-214` | The optimizer does not run real in-sample/OOS backtests. It assigns random in-sample metrics (`Metrics(sharpe=np.random.uniform(0.5, 2.0))`), never evaluates OOS metrics/equity, and stores placeholder fold dates (`train_end=config.start`, `test_end=config.end`). Reported "walk-forward" result is not an actual OOS validation. |
+| C20 | N/A | - | `walk_forward.py` | No regime labeling. |
+| C21 | CONFIRMED | HIGH | `walk_forward.py:170-214` | Returns an `OptimizationResult` that looks like walk-forward output while using random placeholder metrics and no real OOS evaluation; can be presented as optimization evidence. |
+
+```py
+# walk_forward.py:170-207
+# Run in-sample backtest (would slice data in full impl)
+# Phase 4 uses the default backtest with param overrides
+is_metrics = Metrics(sharpe=np.random.uniform(0.5, 2.0))
+...
+fold = FoldResult(
+    fold_index=fold_idx,
+    train_start=config.start,
+    train_end=config.start,  # Placeholder �?" actual window dates from bars
+    test_start=config.start,
+    test_end=config.end,
+    best_params=fold_best_params,
+    in_sample_metrics=fold_best_is_metrics or Metrics(),
+    out_of_sample_metrics=fold_best_oos_metrics or Metrics(),
+    oos_equity_curve=fold_best_oos_equity,
+)
+```
+
+#### backtest/optimization.py
+
+| Check | Verdict | Severity | Evidence (file:line) | Effect / what is unclear |
+|---|---|---|---|---|
+| C13 | N/A | - | `optimization.py` | No Sharpe formula. |
+| C14 | N/A | - | `optimization.py` | No CAGR formula. |
+| C16 | N/A | - | `optimization.py` | No p-value. |
+| C17 | N/A | - | `optimization.py` | No bootstrap. |
+| C18 | CONFIRMED | HIGH | `optimization.py:119-190`, `optimization.py:192-257` | Grid search exhaustively evaluates all combinations with no cap/timeout; random search caps at `max_trials` but no OOS split is performed. The best in-sample objective is returned as `best_params/best_objectives` with no OOS/holdout field. Trial count is returned but no overfitting warning is attached. |
+| C19 | N/A | - | `optimization.py` | Not a walk-forward engine (no train/test folds). |
+| C20 | N/A | - | `optimization.py` | No regime labeling. |
+| C21 | CONFIRMED | MEDIUM | `optimization.py:178-190`, `optimization.py:245-257` | Output names (`best_params`, `best_objectives`) can be read as expected performance without explicit in-sample-only warning. |
+
+```py
+# optimization.py:129-171
+param_combos = list(itertools.product(*param_values))
+...
+for i, combo in enumerate(param_combos):
+    ...
+    if obj_value is not None and obj_value > best_objective:
+        best_objective = obj_value
+        best_params = params
+        best_objectives = obj_values
+```
+
+#### backtest/regimes.py
+
+| Check | Verdict | Severity | Evidence (file:line) | Effect / what is unclear |
+|---|---|---|---|---|
+| C13 | UNCLEAR | LOW | `regimes.py:155-190` | Regime metrics use `mean/std*sqrt(252)` Sharpe on regime returns; this is a simple return-series Sharpe (not per-trade). |
+| C14 | N/A | - | `regimes.py` | No CAGR. |
+| C16 | N/A | - | `regimes.py` | No p-value. |
+| C17 | N/A | - | `regimes.py` | No bootstrap. |
+| C18 | N/A | - | `regimes.py` | No optimization. |
+| C19 | N/A | - | `regimes.py` | No walk-forward. |
+| C20 | CONFIRMED | HIGH | `regimes.py:73-153` | HMM is fit and predicted on the full feature series (`model.fit(X); hidden_states = model.predict(X)`) and volatility thresholds are computed from full-sample quantiles (`vol.quantile(quantiles)`). Regime labels for a date are informed by full-sample statistics/future-era distribution. |
+| C21 | CONFIRMED | MEDIUM | `regimes.py:126-153` | Returns regime labels/names without look-ahead warning metadata. |
+
+```py
+# regimes.py:95-108
+model = hmm.GaussianHMM(...)
+model.fit(X)
+hidden_states = model.predict(X)
+```
+
+```py
+# regimes.py:132-146
+vol = returns.rolling(window=config.vol_window_days).std().dropna()
+...
+quantiles = np.linspace(0, 1, n_quantiles + 1)[1:-1]
+thresholds = vol.quantile(quantiles).values
+...
+regime_labels = [min(int(np.searchsorted(thresholds, v)), n_quantiles - 1) for v in vol_aligned]
+```
+
+#### backtest/comparison.py
+
+| Check | Verdict | Severity | Evidence (file:line) | Effect / what is unclear |
+|---|---|---|---|---|
+| C13 | N/A | - | `comparison.py` | No Sharpe computation (reads stored metrics). |
+| C14 | N/A | - | `comparison.py` | No CAGR computation. |
+| C16 | CONFIRMED | HIGH | `comparison.py:150-177` | Significance is not a one-sided "control >= real strategy" test. It computes `diff = abs(sharpe_a-sharpe_b)`, uses a hardcoded `t_stat = diff/0.2`, and returns a two-sided normal p-value approximation; direction is discarded and SE is arbitrary. |
+| C17 | CONFIRMED | MEDIUM | `comparison.py:150-177` | Method name/arg suggests bootstrap (`_bootstrap_significance`, `n_samples`) but no bootstrap/resampling is performed. |
+| C18 | N/A | - | `comparison.py` | No optimization. |
+| C19 | N/A | - | `comparison.py` | No walk-forward. |
+| C20 | N/A | - | `comparison.py` | No regime labeling. |
+| C21 | CONFIRMED | MEDIUM | `comparison.py:150-177` | A "significance" matrix is emitted from an arbitrary approximation, which can be read as statistical validation. |
+
+```py
+# comparison.py:150-176
+@staticmethod
+def _bootstrap_significance(
+    metrics_a: dict[str, Any], metrics_b: dict[str, Any], n_samples: int = 1000
+) -> float | None:
+    sharpe_a, sharpe_b = metrics_a.get("sharpe"), metrics_b.get("sharpe")
+    if sharpe_a is None or sharpe_b is None:
+        return None
+    try:
+        from scipy import stats as scipy_stats
+
+        diff = abs(sharpe_a - sharpe_b)
+        t_stat = diff / 0.2  # Simplified SE approximation
+        return float(min(max(2.0 * (1.0 - scipy_stats.norm.cdf(abs(t_stat))), 0.0), 1.0))
+    except Exception:
+        return None
+```
+
+#### backtest/reporting.py
+
+| Check | Verdict | Severity | Evidence (file:line) | Effect / what is unclear |
+|---|---|---|---|---|
+| C13 | N/A | - | `reporting.py` | No metric formula. |
+| C14 | N/A | - | `reporting.py` | No CAGR formula. |
+| C16 | N/A | - | `reporting.py` | No p-value. |
+| C17 | N/A | - | `reporting.py` | No bootstrap. |
+| C18 | N/A | - | `reporting.py` | No optimization. |
+| C19 | N/A | - | `reporting.py` | No walk-forward. |
+| C20 | N/A | - | `reporting.py` | No regime detection. |
+| C21 | NOT PRESENT | - | `reporting.py:101-176` | Report labels are descriptive ("Backtest Report", metric names) and do not emit "validated/robust/significant/pass" verdict strings in this module. |
+
+#### backtest/filter_sweep.py (config/ranking)
+
+| Check | Verdict | Severity | Evidence (file:line) | Effect / what is unclear |
+|---|---|---|---|---|
+| C13 | N/A | - | `filter_sweep.py` | No Sharpe formula. |
+| C14 | N/A | - | `filter_sweep.py` | No CAGR formula. |
+| C16 | N/A | - | `filter_sweep.py` | No p-value. |
+| C17 | N/A | - | `filter_sweep.py` | No bootstrap. |
+| C18 | CONFIRMED | MEDIUM | `filter_sweep.py:44-70` (config model shows `max_combinations`, ranges/defaults) / `filter_sweep_engine.py:205-223` | Sweep tries parameter combinations (randomly truncated only when exceeding `max_combinations`) and selects/ranks "best" by metric; no out-of-sample confirmation or multiple-testing adjustment is recorded. |
+| C19 | N/A | - | `filter_sweep.py` | No walk-forward. |
+| C20 | N/A | - | `filter_sweep.py` | No regime labeling. |
+| C21 | UNCLEAR | MEDIUM | `filter_sweep.py` / `filter_sweep_engine.py:441-489` | "Best" results are surfaced by metric; no explicit overfitting warning field in result model shown here. |
+
+#### validation/* (all modules)
+
+`monte_carlo_validator.py`, `orchestrator.py`, `paper_trading_validator.py`, `regime_validator.py`, `statistical_validator.py`, `stress_test_validator.py`, `walk_forward_validator.py`, `__init__.py` — **UNUSED, not audited** (A0: no app/api/domain/script callers found; no test imports found by targeted grep). C13-C21 not evaluated for these modules.
+
+### Part 2 — Live position sizing (S1-S6)
+
+Scope: `backend/app/infrastructure/backtest/sizing.py` (PositionSizer) and caller `backend/app/infrastructure/risk/position_sizing.py` (PositionSizingRefiner), plus `risk/engine.py` caller context.
+
+| Item | Verdict | Severity | Evidence (file:line) | Effect / what is unclear |
+|---|---|---|---|---|
+| S1 | NOT PRESENT | - | `risk/position_sizing.py:44-109`, `risk/engine.py:168-205` | Inputs are explicit: `close`, `entries`, `method`, `initial_cash` (cash/equity), `params`, `atr_series`, plus optional risk overlays (correlation/var/beta). In live path, `RiskEngine.compute_position_size()` delegates to `PositionSizingRefiner.compute_size_with_risk_constraints(...)` in executor; entry/stop are not direct inputs (ATR stop distance is parameterized via `atr_multiplier`). |
+| S2 | CONFIRMED | HIGH | `sizing.py:93-141` | ATR formula is `risk_amount = risk_per_trade * initial_cash; raw_size = risk_amount / (atr_aligned.values * atr_multiplier)` (no entry-stop distance; uses ATR*multiplier). No check for stop>entry (not a stop-price model), no explicit missing-stop handling beyond ATR presence, and no explicit guard for tiny/zero ATR except potential divide-by-zero/inf from numpy. |
+| S3 | CONFIRMED | MEDIUM | `sizing.py:127-141`, `risk/position_sizing.py:239-270` | Max position cap exists in ATR path as `max_units = (initial_cash * max_position_pct) / close[col].iloc[0]` and `np.minimum(...)`. No integer-share rounding (sizes are floats). No explicit notional cap in fixed/cash/kelly paths except caller overlays; leverage bound scales by mean exposure. |
+| S4 | CONFIRMED | MEDIUM | `sizing.py:20-171` | Costs/slippage are not included in sizing inputs or risk budget; sizing computes units from cash/ATR/kelly only. |
+| S5 | CONFIRMED | MEDIUM | `risk/position_sizing.py:88-101`, `sizing.py:55-67`, `sizing.py:120-147` | Missing risk params default silently (`risk_per_trade`/`atr_multiplier` from settings; method params default in sizer: fixed value 100, kelly win_rate 0.5/ratio 1.5). If ATR is missing for ATR sizing, it falls back to fixed cash sizing (`initial_cash * risk_per_trade`) rather than failing. |
+| S6 | CONFIRMED | MEDIUM | `backend/tests/test_risk_position_sizing.py`, `backend/tests/test_backtest_sizing.py` | Tests exist (risk refiner: 4 tests; backtest sizer: 9 tests) but do not cover: stop>entry/stop-missing semantics (not modeled), zero/tiny ATR divide-by-zero, integer-share rounding, cost/slippage in risk budget, live-path wiring (`RiskEngine.compute_position_size`), or silent fallback/default behavior assertions for missing ATR/params. |
+
+Quotes (evidence):
+
+```py
+# sizing.py:120-147
+risk_amount = risk_per_trade * initial_cash
+raw_size = risk_amount / (atr_aligned.values * atr_multiplier)
+...
+col_size = np.where(entries[signal_col].values, raw_size, 0.0)
+max_units = (initial_cash * max_position_pct) / close[col].iloc[0]
+col_size = np.minimum(col_size, max_units)
+...
+# No ATR available �?" fall back to fixed sizing
+return self._fixed_size(
+    close, entries, initial_cash, {"mode": "cash", "value": initial_cash * risk_per_trade}
+)
+```
+
+```py
+# risk/position_sizing.py:88-109
+params = params or {}
+# Apply defaults from risk settings if not in params
+if "risk_per_trade" not in params:
+    params["risk_per_trade"] = self._default_risk_per_trade
+if "atr_multiplier" not in params:
+    params["atr_multiplier"] = self._default_atr_mult
+
+# Step 1: Base sizing
+base = self._sizer.compute_position_size(
+    close=close, entries=entries, method=method,
+    initial_cash=initial_cash, params=params, atr_series=atr_series,
+)
+```
 
 ## A3 Summary
 

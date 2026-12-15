@@ -70,3 +70,44 @@ Append-only. Do not alter prior rows.
   - No code modified; no tests/backtests/servers/data downloads/probe scripts run.
   - Some checks are UNCLEAR where behavior depends on vectorbt internals (engine.py) or external fetcher cache semantics (external_backtest.py C1); noted in tables with settling tests.
   - Did not audit `kissbt_engine.py` and replay modules per A0 UNUSED classification (one-line noted in report).
+
+## A2  Analytics, validation and live sizing (2026-12-15)
+
+- Task: A2 analytics/validation/live sizing audit (C13,C14,C16,C17,C18,C19,C20,C21 + S1-S6)
+- Gate: A0 and A1 present in work log and not marked failed.
+- Files read (code/docs):
+  - `docs/SESSIONS/live-backtest-audit-log.md` (gate)
+  - `docs/audits/LIVE_BACKTEST_AUDIT.md` (existing A0/A1 context; A2 section already present)
+  - `backend/app/infrastructure/backtest/metrics.py`
+  - `backend/app/infrastructure/backtest/monte_carlo.py`
+  - `backend/app/infrastructure/backtest/walk_forward.py`
+  - `backend/app/infrastructure/backtest/optimization.py`
+  - `backend/app/infrastructure/backtest/regimes.py`
+  - `backend/app/infrastructure/backtest/comparison.py`
+  - `backend/app/infrastructure/backtest/reporting.py`
+  - `backend/app/infrastructure/backtest/filter_sweep.py` (C14/C21 context)
+  - `backend/app/infrastructure/backtest/sizing.py`
+  - `backend/app/infrastructure/risk/position_sizing.py`
+  - `backend/app/infrastructure/risk/engine.py` (caller/context for live sizing path)
+  - `backend/tests/` sizing-related test names (targeted grep/listing only; no tests run)
+- Files written:
+  - `docs/audits/LIVE_BACKTEST_AUDIT.md` (A2 section filled: Part 1 analytics/validation verdicts + Part 2 S1-S6)
+  - `docs/SESSIONS/live-backtest-audit-log.md` (appended this entry)
+- Git status/diff (before commit):
+  - `git status --porcelain` => ` M docs/audits/LIVE_BACKTEST_AUDIT.md`
+  - `git diff --stat` => `docs/audits/LIVE_BACKTEST_AUDIT.md | 256 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-` / `1 file changed, 255 insertions(+), 1 deletion(-)` (log append will also appear in commit)
+- Verdict counts (A2 modules audited):
+  - `metrics.py`: CONFIRMED=0, NOT PRESENT=0, UNCLEAR=3, N/A=5
+  - `monte_carlo.py`: CONFIRMED=3, NOT PRESENT=1, UNCLEAR=0, N/A=4
+  - `walk_forward.py`: CONFIRMED=3, NOT PRESENT=0, UNCLEAR=0, N/A=5
+  - `optimization.py`: CONFIRMED=2, NOT PRESENT=0, UNCLEAR=0, N/A=6
+  - `regimes.py`: CONFIRMED=2, NOT PRESENT=0, UNCLEAR=1, N/A=5
+  - `comparison.py`: CONFIRMED=3, NOT PRESENT=0, UNCLEAR=0, N/A=5
+  - `reporting.py`: CONFIRMED=0, NOT PRESENT=1, UNCLEAR=0, N/A=7
+  - `filter_sweep.py`: CONFIRMED=1, NOT PRESENT=0, UNCLEAR=1, N/A=6
+  - `validation/*`: UNUSED, not audited (A0 no app/api/domain/script/test callers found)
+  - S1-S6 (live sizing): S1 NOT PRESENT, S2 CONFIRMED HIGH, S3 CONFIRMED MEDIUM, S4 CONFIRMED MEDIUM, S5 CONFIRMED MEDIUM, S6 CONFIRMED MEDIUM
+- Skipped / notes:
+  - No code modified; no tests/backtests/servers/data downloads/probe scripts run.
+  - Did not audit `validation/*` modules per A0 UNUSED classification (noted in report).
+  - `position_sizing.py` and `sizing.py` audited as live-sizing path (S1-S6) per instructions; C13-C21 mostly N/A/targeted only where applicable.
