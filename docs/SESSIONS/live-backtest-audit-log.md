@@ -111,3 +111,31 @@ Append-only. Do not alter prior rows.
   - No code modified; no tests/backtests/servers/data downloads/probe scripts run.
   - Did not audit `validation/*` modules per A0 UNUSED classification (noted in report).
   - `position_sizing.py` and `sizing.py` audited as live-sizing path (S1-S6) per instructions; C13-C21 mostly N/A/targeted only where applicable.
+
+## A3 - Summary and D-89 (2026-12-15)
+
+- Task: A3 summary (CONFIRMED/UNCLEAR tables, counts, UNUSED list, "What this audit did NOT do") + D-89 decision record + index update
+- Gate: A0/A1/A2 present in work log and not marked failed.
+- Files read (docs/evidence):
+  - `docs/SESSIONS/live-backtest-audit-log.md` (gate)
+  - `docs/audits/LIVE_BACKTEST_AUDIT.md` (A1/A2 verdict rows and A3 placeholder; scanned CONFIRMED/UNCLEAR rows)
+  - `docs/DECISIONS/D-88-research-h17-correction.md` (style/reference)
+  - `docs/DECISIONS/index.md` (style/top-line placement)
+- Files written:
+  - `docs/audits/LIVE_BACKTEST_AUDIT.md` (replaced A3 pending with summary tables/counts/UNUSED/not-done)
+  - `docs/DECISIONS/D-89-live-backtest-audit.md` (created; status "Recorded findings only, no code changed, no decision on fixes yet"; includes A0/A1/A2 hashes and A3 commit placeholder)
+  - `docs/DECISIONS/index.md` (added D-89 top line with counts/HIGH count)
+  - `docs/SESSIONS/live-backtest-audit-log.md` (appended this entry)
+- Git status/diff (before commit, before log append shown as modified in this entry):
+  - `git status --porcelain` => ` M docs/DECISIONS/index.md`, ` M docs/audits/LIVE_BACKTEST_AUDIT.md`, `?? docs/DECISIONS/D-89-live-backtest-audit.md`
+  - `git diff --stat` => `docs/DECISIONS/index.md | 1 +`, `docs/audits/LIVE_BACKTEST_AUDIT.md | 117 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-`, `2 files changed, 117 insertions(+), 1 deletion(-)` (plus new D-89 file and this log append in commit)
+- Verdict totals (from A3 summary):
+  - CONFIRMED: 43 (HIGH 18, MEDIUM 23, LOW 2)
+  - UNCLEAR: 21
+  - NOT PRESENT: 6 (recorded across audited modules/checks)
+  - N/A: 124
+- Skipped / notes:
+  - No code modified; no tests/backtests/servers/data downloads/probe scripts run.
+  - Did not audit UNUSED modules beyond reachability classification.
+  - Did not add fix/retirement recommendations.
+  - Fixed an accidental whole-file line-ending rewrite during A3 drafting by restoring from HEAD and reapplying only the A3 section (final diff scoped to A3 section).

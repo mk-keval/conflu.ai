@@ -735,4 +735,119 @@ base = self._sizer.compute_position_size(
 
 ## A3 Summary
 
-pending
+Recorded findings only. No code changed. No fix/retirement recommendation made.
+
+### CONFIRMED findings (sorted by severity HIGH first)
+
+| Check | Severity | Module | Evidence (file:line) | Finding |
+|---|---|---|---|---|
+| C12 | HIGH | `lightweight_engine.py` | `lightweight_engine.py:99-247` | Inherited from lightweight engine: no final-position closure/reconciliation assertion. |
+| C12 | HIGH | `lightweight_engine.py` | `lightweight_engine.py:99-247` | No final-position closure and no reconciliation/assertion that `final equity == start equity + sum(trade P&L)`. Open positions may remain unrealized in cash. |
+| C16 | HIGH | `comparison.py` | `comparison.py:150-177` | Significance is not a one-sided "control >= real strategy" test. It computes `diff = abs(sharpe_a-sharpe_b)`, uses a hardcoded `t_stat = diff/0.2`, and returns a two-sided normal p-value approximation; direction is discarded and SE is arbitrary. |
+| C17 | HIGH | `monte_carlo.py` | `monte_carlo.py:96-127`, `monte_carlo.py:185-220` | Simulation does not use the base backtest's actual daily returns; it generates synthetic returns (`_generate_synthetic_returns`) and bootstraps those (`rng` seeded fixed 42). This breaks the stated purpose (“simulate alternative equity paths from a base backtest's daily returns”) and makes results non-representative of the strategy. |
+| C18 | HIGH | `optimization.py` | `optimization.py:119-190`, `optimization.py:192-257` | Grid search exhaustively evaluates all combinations with no cap/timeout; random search caps at `max_trials` but no OOS split is performed. The best in-sample objective is returned as `best_params/best_objectives` with no OOS/holdout field. Trial count is returned but no overfitting warning is attached. |
+| C19 | HIGH | `walk_forward.py` | `walk_forward.py:149-214` | The optimizer does not run real in-sample/OOS backtests. It assigns random in-sample metrics (`Metrics(sharpe=np.random.uniform(0.5, 2.0))`), never evaluates OOS metrics/equity, and stores placeholder fold dates (`train_end=config.start`, `test_end=config.end`). Reported "walk-forward" result is not an actual OOS validation. |
+| C20 | HIGH | `regimes.py` | `regimes.py:73-153` | HMM is fit and predicted on the full feature series (`model.fit(X); hidden_states = model.predict(X)`) and volatility thresholds are computed from full-sample quantiles (`vol.quantile(quantiles)`). Regime labels for a date are informed by full-sample statistics/future-era distribution. |
+| C21 | HIGH | `walk_forward.py` | `walk_forward.py:170-214` | Returns an `OptimizationResult` that looks like walk-forward output while using random placeholder metrics and no real OOS evaluation; can be presented as optimization evidence. |
+| C4 | HIGH | `engine.py` | `engine.py:214-271`, `engine.py:476-499` | Signals are computed from bar close RSI and passed as same-index entries/exits to `vbt.Portfolio.from_signals(close=close_df, ...)`; no next-bar shift is visible. A signal on bar `t` can be filled on bar `t` close (same bar) by vectorbt's default semantics. |
+| C4 | HIGH | `filter_sweep_engine.py` | `filter_sweep_engine.py:673-716`, `lightweight_engine.py:99-188` | Entries are marked on timestamp when filters match that timestamp's latest snapshot and then executed by `LightweightBacktestEngine` at same-bar close. No next-bar/open shift. |
+| C4 | HIGH | `lightweight_engine.py` | `lightweight_engine.py:99-188` | Entries/exits are evaluated on bar `i` and filled at `close.iloc[i, j]` on the same bar (no next-open/next-bar shift). |
+| C5 | HIGH | `external_backtest.py` | `external_backtest.py:616-672`, `external_backtest.py:792-821` | Position size is precomputed on signal bars using `Close` (and ATR from same data) before simulation; fill later occurs at next bar open. Entry is therefore sized from signal-bar close-derived size, not open-at-fill sizing. |
+| C5 | HIGH | `filter_sweep_engine.py` | `filter_sweep_engine.py:403-413`, `lightweight_engine.py:160-188` | Sizes are computed from close/initial cash before simulation; fills occur at same-bar close in lightweight engine. |
+| C5 | HIGH | `filter_sweep_engine.py` | `filter_sweep_engine.py:403-458`, `lightweight_engine.py:160-188` | In filter-sweep usage, sizes are precomputed from `close`/params before `run()`; entries then fill at same-bar close. Sizing uses bar-close-derived inputs and constant initial cash context (no explicit next-open sizing). |
+| C6 | HIGH | `external_backtest.py` | `external_backtest.py:736-821` | An exit on bar `i` sets `in_position=False`, then the same iteration executes a pending entry at bar `i` open ("Execute a pending entry..." after exit block). This allows same-bar slot/cash recycling. |
+| C6 | HIGH | `lightweight_engine.py` | `lightweight_engine.py:99-188` | Exits are processed before entries in the same bar loop, freeing cash/position so an entry can occur on the same bar. |
+| C6 | HIGH | `lightweight_engine.py` | `lightweight_engine.py:99-188` | Inherited from lightweight engine: exits processed before entries on same bar. |
+| S2 | HIGH | `sizing.py` | `sizing.py:93-141` | ATR formula is `risk_amount = risk_per_trade * initial_cash; raw_size = risk_amount / (atr_aligned.values * atr_multiplier)` (no entry-stop distance; uses ATR*multiplier). No check for stop>entry (not a stop-price model), no explicit missing-stop handling beyond ATR presence, and no explicit guard for tiny/zero ATR except potential divide-by-zero/inf from numpy. |
+| C1 | MEDIUM | `filter_sweep_engine.py` | `filter_sweep_engine.py:600-660` | `_build_signals_from_screen()` ignores the passed start/end and loads OHLCV using hardcoded dates (`"2025-07-01"` / `"2026-06-01"`). Sweep config start/end can be mismatched to signal data window. |
+| C10 | MEDIUM | `lightweight_engine.py` | `lightweight_engine.py:99-247` | Inherited from lightweight engine: open positions not explicitly closed at data end. |
+| C10 | MEDIUM | `lightweight_engine.py` | `lightweight_engine.py:99-247` | No end-of-data forced close: loop ends after last bar; open positions are not explicitly closed and cash is not realized for them in `trades_list`. |
+| C12 | MEDIUM | `external_backtest.py` | `external_backtest.py:758-760`, `external_backtest.py:823-934` | Final bar closes open positions (EOD) and equity curve is returned, but there is no explicit reconciliation/assertion that `final_equity == start_equity + sum(trade P&L)` (fees/slippage/cash accounting is not reconciled by check). |
+| C14 | MEDIUM | `monte_carlo.py` | `monte_carlo.py:158-159` | CAGR uses bar-count style `252.0 / max(len(path_returns), 1)` (`(path[-1]/path[0])**(252.0/max(len(path_returns),1)) - 1.0`), not elapsed calendar years. |
+| C17 | MEDIUM | `comparison.py` | `comparison.py:150-177` | Method name/arg suggests bootstrap (`_bootstrap_significance`, `n_samples`) but no bootstrap/resampling is performed. |
+| C18 | MEDIUM | `filter_sweep.py` | `filter_sweep.py:44-70` (config model shows `max_combinations`, ranges/defaults) / `filter_sweep_engine.py:205-223` | Sweep tries parameter combinations (randomly truncated only when exceeding `max_combinations`) and selects/ranks "best" by metric; no out-of-sample confirmation or multiple-testing adjustment is recorded. |
+| C18 | MEDIUM | `walk_forward.py` | `walk_forward.py:106-137` | Grid-searches all parameter combinations (`itertools.product`) with no max-trial/timeout guard in this module; trial count is not recorded in result. |
+| C21 | MEDIUM | `comparison.py` | `comparison.py:150-177` | A "significance" matrix is emitted from an arbitrary approximation, which can be read as statistical validation. |
+| C21 | MEDIUM | `filter_sweep_engine.py` | `filter_sweep_engine.py:441-489` | Result is marked `valid` solely by `total_trades >= 10`; no warning/label about measurement validity or known engine biases. |
+| C21 | MEDIUM | `monte_carlo.py` | `monte_carlo.py:1-5`, `monte_carlo.py:96-106` | Docstring claims resampling from base backtest daily returns, but code generates synthetic returns; users can interpret output as strategy Monte Carlo evidence. |
+| C21 | MEDIUM | `optimization.py` | `optimization.py:178-190`, `optimization.py:245-257` | Output names (`best_params`, `best_objectives`) can be read as expected performance without explicit in-sample-only warning. |
+| C21 | MEDIUM | `regimes.py` | `regimes.py:126-153` | Returns regime labels/names without look-ahead warning metadata. |
+| C8 | MEDIUM | `external_backtest.py` | `external_backtest.py:25-45`, `external_backtest.py:699-789` | Defaults are `fees_bps=10.0`, `slippage_bps=5.0`. Slippage is applied on exit fill and entry fill. Fees are deducted as a round-trip lump sum at exit (`fees = (units*entry_fill + units*exit_fill)*fees_rate`); entry cash is reduced by entry fill cost but not by entry fee at entry time, so in-hold cash is overstated by entry fee until exit. |
+| C8 | MEDIUM | `filter_sweep_engine.py` | `filter_sweep_engine.py:415-439`, `lightweight_engine.py:118-188` | Fees/slippage passed through (`fees_bps/10000`, `slippage_bps/10000`); lightweight engine applies them but charges entry fee at exit (cash overstated during hold). Defaults come from `FilterSweepConfig` (not shown here). |
+| C8 | MEDIUM | `lightweight_engine.py` | `lightweight_engine.py:118-158`, `lightweight_engine.py:173-188` | Fees/slippage are applied on both sides by formula (`effective_entry`/`effective_exit`, `fees * 2`) but entry fee is not deducted from cash at entry (charged at exit), overstating in-hold cash/affecting entry affordability. Defaults depend on caller. |
+| C9 | MEDIUM | `engine.py` | `engine.py:476-493` | RSI is computed via `ta.rsi(close=close.values, length=14)` with no `min_periods`/warm-up mask; resulting NaN/early values are compared directly (`rsi < 30`, `rsi > 70`) without an explicit warm-up guard. |
+| C9 | MEDIUM | `filter_sweep_engine.py` | `filter_sweep_engine.py:40-144` | Indicators computed via pandas_ta and rolling without explicit warm-up mask (`min_periods` not set for pandas_ta calls; rolling uses window defaults). No explicit "indicator ready" gate before signal evaluation. |
+| C9 | MEDIUM | `signals.py` | `signals.py:70-141` | The adapter does not compute masked indicators for historical signals; it returns zeroed placeholder arrays for indicator_crossing/filter_list. If used as a real signal source, it would produce no valid trades (not a warm-up leak, but not a real evaluated signal path). |
+| S3 | MEDIUM | `sizing.py` | `sizing.py:127-141`, `risk/position_sizing.py:239-270` | Max position cap exists in ATR path as `max_units = (initial_cash * max_position_pct) / close[col].iloc[0]` and `np.minimum(...)`. No integer-share rounding (sizes are floats). No explicit notional cap in fixed/cash/kelly paths except caller overlays; leverage bound scales by mean exposure. |
+| S4 | MEDIUM | `sizing.py` | `sizing.py:20-171` | Costs/slippage are not included in sizing inputs or risk budget; sizing computes units from cash/ATR/kelly only. |
+| S5 | MEDIUM | `position_sizing.py` | `risk/position_sizing.py:88-101`, `sizing.py:55-67`, `sizing.py:120-147` | Missing risk params default silently (`risk_per_trade`/`atr_multiplier` from settings; method params default in sizer: fixed value 100, kelly win_rate 0.5/ratio 1.5). If ATR is missing for ATR sizing, it falls back to fixed cash sizing (`initial_cash * risk_per_trade`) rather than failing. |
+| S6 | MEDIUM | `` | `backend/tests/test_risk_position_sizing.py`, `backend/tests/test_backtest_sizing.py` | Tests exist (risk refiner: 4 tests; backtest sizer: 9 tests) but do not cover: stop>entry/stop-missing semantics (not modeled), zero/tiny ATR divide-by-zero, integer-share rounding, cost/slippage in risk budget, live-path wiring (`RiskEngine.compute_position_size`), or silent fallback/default behavior assertions for missing ATR/params. |
+| C21 | LOW | `ledger.py` | `ledger.py:91-100` | Defaulting missing exit reason to `"signal_close"` can mislabel forced/data-end exits as normal signal exits. |
+| C21 | LOW | `signals.py` | `signals.py:90-141` | Placeholder behavior is only described in comments; callers receive empty/zero signals without an explicit "not implemented / invalid for live backtest" result flag. |
+
+CONFIRMED total: 43 (HIGH=18, MEDIUM=23, LOW=2)
+
+### UNCLEAR findings (with settling test)
+
+| Check | Module | Evidence (file:line) | Ambiguity / settling test |
+|---|---|---|---|
+| C2 | `engine.py` | `engine.py:174-212`, `engine.py:382-420` | No universe-membership logic is visible; symbols are caller-provided. Survivorship disclosure depends on upstream caller/data source, not this engine. |
+| C5 | `engine.py` | `engine.py:222-271`, `sizing.py:69-137` | Size is computed before portfolio run using same-bar close/ATR and constant `initial_cash` (not evolving equity). Whether this is look-ahead depends on fill timing (C4/vectorbt execution model). If fills occur at same-bar close it is same-bar information; if at next open it would be look-ahead. |
+| C6 | `engine.py` | `engine.py:260-271` | Same-day slot recycling is delegated to vectorbt (`from_signals` with `upon_opposite_entry="close"`); no explicit same-day-cash/slot guard in code. A bar-level simulation test would settle whether exits can fund same-bar entries. |
+| C8 | `engine.py` | `engine.py:260-271`, `models.py:90-107` | Fees/slippage are passed to vectorbt (`fees=config.fees_decimal`, `slippage=config.slippage_decimal`). Defaults are 10 bps fees / 5 bps slippage (`BacktestRunConfig`). Whether both entry and exit are charged is determined by vectorbt internals, not explicit in this code. |
+| C10 | `engine.py` | `engine.py:260-329` | End-of-data handling is delegated to vectorbt portfolio/trade records. No explicit "close positions at symbol data end and return cash" logic is present in engine code. |
+| C11 | `engine.py` | `engine.py:382-420`, `engine.py:260-271` | Missing bars are not explicitly forward-filled or dropped in code; engine passes the loaded series to vectorbt. Behavior on missing dates depends on data/index and vectorbt marking. |
+| C12 | `engine.py` | `engine.py:260-329` | Final-bar closure/reconciliation is not explicit. Engine does not assert `final equity == start equity + sum(trade P&L)` and does not expose/verify final position closure. |
+| C21 | `engine.py` | `engine.py:89-147`, `engine.py:273-297` | On plotly/stats failure it returns a minimal `BacktestRunRecord` (zeros/defaults) with only a warning; no explicit "invalid/UNVERIFIED" label field is set. Downstream UI labeling is outside this module. |
+| C1 | `external_backtest.py` | `external_backtest.py:211-247` | Engine requests data for the given start/end via fetcher; cache-key behavior (symbol/age only vs start/end) depends on `OHLCVFetcher`, which is outside this module. |
+| C2 | `external_backtest.py` | `external_backtest.py:182-247`, `tv_screener.py:424-433` | Universe is caller-provided symbols; no survivorship disclosure/labeling in engine output. |
+| C21 | `external_backtest.py` | `external_backtest.py:52-90`, `external_backtest.py:889-934` | Output fields are raw metrics (`sharpe_ratio`, `profit_factor`, etc.) with no "validated/robust/significant" labels in this module; caller/UI may label them elsewhere. |
+| C11 | `lightweight_engine.py` | `lightweight_engine.py:190-193` | Missing bars are only representable as missing rows/NaNs in inputs. Equity marks with `close.iloc[i]`; no explicit forward-fill/drop-to-zero policy is coded. |
+| C2 | `filter_sweep_engine.py` | `filter_sweep_engine.py:352-386` | Symbols come from config; no survivorship disclosure. |
+| C11 | `filter_sweep_engine.py` | `filter_sweep_engine.py:673-716` | Missing bars become absent rows/timestamps; no explicit forward-fill/drop-to-zero marking policy. |
+| C8 | `ledger.py` | `ledger.py:96-113` | Ledger records `fees` and `pnl` from input records but does not verify whether both sides were charged; correctness depends on upstream engine. |
+| C10 | `ledger.py` | `ledger.py:60-113` | Exit reason defaults to `"signal_close"` when metadata absent (`exit_reason = meta.get("exit_reason", "signal_close")`), so data-end/EOD closures may be mislabeled depending on upstream metadata. |
+| C13 | `metrics.py` | `metrics.py:26-55` | Sharpe/Sortino/Calmar/CAGR/expectancy/profit_factor/sqn are extracted from vectorbt `portfolio.stats()` via `_safe_get` (`sharpe_ratio`, etc.); the formula is not implemented here. A test comparing output against daily-equity-return Sharpe would settle it. |
+| C14 | `metrics.py` | `metrics.py:26-55` | CAGR is taken from vectorbt stats (`"cagr"`); computation (calendar time vs bar-count) is not visible in this module. |
+| C21 | `metrics.py` | `metrics.py:26-55` | Returns metric values without validity labels; upstream callers may present them as authoritative. |
+| C13 | `regimes.py` | `regimes.py:155-190` | Regime metrics use `mean/std*sqrt(252)` Sharpe on regime returns; this is a simple return-series Sharpe (not per-trade). |
+| C21 | `filter_sweep_engine.py` | `filter_sweep.py` / `filter_sweep_engine.py:441-489` | "Best" results are surfaced by metric; no explicit overfitting warning field in result model shown here. |
+
+UNCLEAR total: 21
+
+### Verdict counts per module
+
+| Module | CONFIRMED | NOT PRESENT | UNCLEAR | N/A | Notes |
+|---|---:|---:|---:|---:|---|
+| `engine.py (A1, C1-C12,C15,C16,C21)` | 2 | 1 | 8 | 5 | vectorbt internals drive several UNCLEARs |
+| `external_backtest.py (A1)` | 4 | 3 | 4 | 5 | API-reachable TV external backtest |
+| `lightweight_engine.py (A1)` | 7 | 0 | 1 | 8 | Used by filter sweep path |
+| `filter_sweep_engine.py (A1)` | 9 | 0 | 2 | 5 | API-reachable filter sweep; hardcoded signal dates |
+| `signals.py (A1)` | 2 | 0 | 0 | 14 | Placeholder/non-production signal adapter |
+| `ledger.py (A1)` | 1 | 0 | 2 | 13 | Metadata/labeling dependent on upstream |
+| `metrics.py (A2)` | 0 | 0 | 3 | 5 | Formula delegated to vectorbt stats |
+| `monte_carlo.py (A2)` | 3 | 1 | 0 | 4 | Synthetic returns + fixed seed + bar-count CAGR |
+| `walk_forward.py (A2)` | 3 | 0 | 0 | 5 | Placeholder/random, not real OOS validation |
+| `optimization.py (A2)` | 2 | 0 | 0 | 6 | In-sample exhaustive search, no OOS |
+| `regimes.py (A2)` | 2 | 0 | 1 | 5 | Full-sample HMM/quantiles look-ahead |
+| `comparison.py (A2)` | 3 | 0 | 0 | 5 | Arbitrary two-sided significance, no bootstrap |
+| `reporting.py (A2)` | 0 | 1 | 0 | 7 | Formatting only; depends on upstream metrics |
+| `filter_sweep.py (A2)` | 1 | 0 | 1 | 6 | Config/selection surface; engine carries execution bugs |
+| `validation/* (A2)` | 0 | 0 | 0 | 0 | UNUSED, not audited |
+| `sizing.py + risk/position_sizing.py (A2 S1-S6)` | 5 | 1 | 0 | 0 | S1 NOT PRESENT; S2 HIGH, S3-S6 MEDIUM |
+
+### UNUSED modules (not audited)
+
+- `backend/app/infrastructure/backtest/kissbt_engine.py` - no app/script/test callers found in A0.
+- `backend/app/infrastructure/backtest/replay.py`, `replay_data.py`, `replay_rules.py` - no app/script/test callers found for `infrastructure/backtest/replay.py` in A0; `replay_data/replay_rules` only referenced by `replay.py`. Workflow API uses `backend/app/domain/workflow/replay_store.py` (different module).
+- `backend/app/infrastructure/validation/monte_carlo_validator.py`, `orchestrator.py`, `paper_trading_validator.py`, `regime_validator.py`, `statistical_validator.py`, `stress_test_validator.py`, `walk_forward_validator.py`, `__init__.py` - no app/api/domain/script/test callers found in A0 (package-internal refs only).
+
+### What this audit did NOT do
+
+- Did not modify any code, config, test, frontend, script, or data file.
+- Did not run tests, backtests, servers, app entrypoints, or data downloads.
+- Did not write probe scripts or execute fix/retirement actions.
+- Did not audit UNUSED modules beyond reachability classification.
+- Did not settle UNCLEAR items requiring vectorbt internal behavior, external fetcher cache semantics, or runtime execution traces.
+- Did not verify live P&L/production trading behavior; this audit is static code reading plus targeted grep/git evidence only.
+
