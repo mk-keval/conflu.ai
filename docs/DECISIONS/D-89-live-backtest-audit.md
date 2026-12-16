@@ -10,7 +10,7 @@
 | A0 | `d792d83` | `docs(audit): live backtest stack inventory (A0)` |
 | A1 | `bab64d6` | `docs(audit): live backtest engines checklist (A1)` |
 | A2 | `abe479d` | `docs(audit): live analytics, validation and sizing checklist (A2)` |
-| A3 | `<this commit>` | `docs (audit): live backtest audit summary and D-89 (A3)` |
+| A3 | `f25bb66` | `docs (audit): live backtest audit summary and D-89 (A3)` |
 
 **Related:** [D-88](D-88-research-h17-correction.md), [D-80](D-80-research-baseline-remediation.md), [D-81](D-81-research-baseline-v2-honesty-and-controls.md), [D-82](D-82-research-baseline-v3-engine-realism.md), [LIVE_BACKTEST_AUDIT.md](../audits/LIVE_BACKTEST_AUDIT.md), [live-backtest-audit-log.md](../SESSIONS/live-backtest-audit-log.md)
 
