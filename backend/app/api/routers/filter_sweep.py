@@ -12,6 +12,7 @@ from uuid import uuid4
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 
 from backend.app.api.dependencies import BacktestEngineDep
+from backend.app.api.exceptions import DisabledEndpointError
 from backend.app.api.schemas import ApiResponse, MetaInfo
 from backend.app.core.database import get_db
 from backend.app.core.logging import get_logger
@@ -75,54 +76,23 @@ async def list_filter_params() -> Any:
 
 @router.post(
     "/run",
-    summary="Run a custom filter parameter sweep",
-    description="Run a filter parameter sweep with custom configuration.",
-    status_code=200,
+    summary="Run a custom filter parameter sweep (disabled)",
+    description="Disabled: filter sweep engine/output unverified (D-89 audit).",
+    status_code=410,
 )
 async def run_custom_sweep(
     config: FilterSweepConfig,
     background_tasks: BackgroundTasks,
 ) -> Any:
-    """Run a custom filter parameter sweep."""
-    sweep_id = config.sweep_id or str(uuid4())
-    config.sweep_id = sweep_id
-
-    # Store initial status
-    _active_sweeps[sweep_id] = "running"
-
-    async def run_sweep():
-        try:
-            engine = FilterSweepEngine()
-            result = await run_filter_sweep(config)
-            _sweep_results[sweep_id] = result
-            _active_sweeps[sweep_id] = "completed"
-        except Exception as e:
-            log.exception("filter_sweep_failed", sweep_id=sweep_id, error=str(e))
-            _active_sweeps[sweep_id] = "failed"
-            _sweep_results[sweep_id] = FilterSweepSummary(
-                sweep_id=sweep_id,
-                name="Failed",
-                screen_name="",
-                total_combinations=0,
-                valid_results=0,
-                failed_results=0,
-                status="failed",
-                error_message=str(e),
-            )
-
-    background_tasks.add_task(run_sweep)
-
-    return ApiResponse(
-        data={"sweep_id": sweep_id, "status": "started"},
-        meta=MetaInfo(timestamp=datetime.now(UTC).isoformat()),
-    )
+    """Disabled: filter sweep uses hardcoded signal window and biased execution (D-89 C1/C4/C5/C6/C12)."""
+    raise DisabledEndpointError("Filter parameter sweep")
 
 
 @router.post(
     "/run-preset/{preset_name}",
-    summary="Run a preset filter sweep",
-    description="Run a predefined filter sweep configuration by name.",
-    status_code=200,
+    summary="Run a preset filter sweep (disabled)",
+    description="Disabled: filter sweep engine/output unverified (D-89 audit).",
+    status_code=410,
 )
 async def run_preset_sweep_endpoint(
     preset_name: str,
@@ -132,44 +102,8 @@ async def run_preset_sweep_endpoint(
     end_date: str | None = Query(None),
     optimization_metric: str | None = Query(None),
 ) -> Any:
-    """Run a preset filter sweep with optional overrides."""
-    if preset_name not in PRESET_SWEEPS:
-        raise HTTPException(status_code=404, detail=f"Unknown preset: {preset_name}")
-
-    base_config = PRESET_SWEEPS[preset_name]
-    sweep_id = str(uuid4())
-
-    # Create config with overrides
-    config_dict = base_config.model_dump()
-    config_dict["sweep_id"] = sweep_id
-    if symbols:
-        config_dict["symbols"] = symbols
-    if start_date:
-        config_dict["start_date"] = start_date
-    if end_date:
-        config_dict["end_date"] = end_date
-    if optimization_metric:
-        config_dict["optimization_metric"] = optimization_metric
-
-    config = FilterSweepConfig(**config_dict)
-
-    _active_sweeps[sweep_id] = "running"
-
-    async def run_sweep():
-        try:
-            result = await run_preset_sweep(preset_name)
-            _sweep_results[sweep_id] = result
-            _active_sweeps[sweep_id] = "completed"
-        except Exception as e:
-            log.exception("preset_sweep_failed", sweep_id=sweep_id, error=str(e))
-            _active_sweeps[sweep_id] = "failed"
-
-    background_tasks.add_task(run_sweep)
-
-    return ApiResponse(
-        data={"sweep_id": sweep_id, "status": "started", "preset": preset_name},
-        meta=MetaInfo(timestamp=datetime.now(UTC).isoformat()),
-    )
+    """Disabled: filter sweep uses hardcoded signal window and biased execution (D-89 C1/C4/C5/C6/C12)."""
+    raise DisabledEndpointError("Filter parameter sweep")
 
 
 @router.get(

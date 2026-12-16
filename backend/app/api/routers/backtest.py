@@ -17,7 +17,7 @@ from uuid import uuid4
 from fastapi import APIRouter
 
 from backend.app.api.dependencies import BacktestEngineDep
-from backend.app.api.exceptions import NotFoundError
+from backend.app.api.exceptions import DisabledEndpointError, NotFoundError
 from backend.app.api.schemas import (
     ApiResponse,
     BacktestRequest,
@@ -99,52 +99,30 @@ async def run_backtest(
 
 @router.post(
     "/optimize",
-    summary="Run walk-forward optimization",
-    description="Run a walk-forward optimization over the parameter grid to find "
-    "the best-performing parameter set for the given symbols and date range.",
-    status_code=200,
+    summary="Run walk-forward optimization (disabled)",
+    description="Disabled: walk-forward output was unverified (D-89 audit).",
+    status_code=410,
 )
 async def optimize_backtest(
     request: BacktestRequest,
     engine: BacktestEngineDep,
 ) -> Any:
-    """Run walk-forward optimization."""
-    run_id = str(uuid4())
-    config = _request_to_config(request, run_id)
-
-    result = await engine.run_walk_forward(config)
-
-    return ApiResponse(
-        data=result.model_dump(),
-        meta=MetaInfo(
-            timestamp=datetime.now(UTC).isoformat(),
-        ),
-    )
+    """Disabled: walk-forward optimizer used placeholder/random metrics (D-89 C19)."""
+    raise DisabledEndpointError("Walk-forward optimization")
 
 
 @router.post(
     "/monte-carlo",
-    summary="Run Monte Carlo simulation",
-    description="Run a Monte Carlo simulation to assess the statistical distribution "
-    "of potential outcomes for the given backtest configuration.",
-    status_code=200,
+    summary="Run Monte Carlo simulation (disabled)",
+    description="Disabled: Monte Carlo output was unverified (D-89 audit).",
+    status_code=410,
 )
 async def monte_carlo_backtest(
     request: BacktestRequest,
     engine: BacktestEngineDep,
 ) -> Any:
-    """Run Monte Carlo simulation."""
-    run_id = str(uuid4())
-    config = _request_to_config(request, run_id)
-
-    result = await engine.run_monte_carlo(config)
-
-    return ApiResponse(
-        data=result.model_dump(),
-        meta=MetaInfo(
-            timestamp=datetime.now(UTC).isoformat(),
-        ),
-    )
+    """Disabled: Monte Carlo used synthetic/fixed-seed returns (D-89 C17/C14)."""
+    raise DisabledEndpointError("Monte Carlo simulation")
 
 
 @router.get(
@@ -219,72 +197,16 @@ async def get_backtest_equity(run_id: str) -> Any:
 # ── Phase 9: Advanced Backtest Endpoints ──
 
 
-@router.post("/optimize-v2", summary="Run parameter optimization", status_code=200)
+@router.post("/optimize-v2", summary="Run parameter optimization (disabled)", status_code=410)
 async def optimize_backtest_v2(request: OptimizeRequest, engine: BacktestEngineDep) -> Any:
-    """Run parameter optimization with grid/random/bayesian methods."""
-    import uuid
-
-    optimizer = BacktestOptimizer(engine=engine)
-    run_id = str(uuid.uuid4())
-    base_config = BacktestRunConfig(
-        run_id=run_id,
-        symbols=request.symbols,
-        start=request.start,
-        end=request.end,
-        initial_cash=request.initial_cash,
-        fees_bps=request.fees_bps,
-        slippage_bps=request.slippage_bps,
-        position_sizing=request.position_sizing,
-        sizing_params=request.sizing_params,
-    )
-    search_space = OptimizationSearchSpace(
-        method=request.method,
-        grid_params=request.grid_params,
-        param_distributions=request.param_distributions,
-        objectives=request.objectives,
-        max_trials=request.max_trials,
-        timeout_s=request.timeout_s,
-        n_jobs=request.n_jobs,
-        early_stopping=request.early_stopping,
-    )
-    result = await optimizer.optimize(base_config, search_space)
-    return ApiResponse(
-        data=OptimizeResponse(
-            study_id=result.study_id,
-            symbol=result.symbol,
-            method=result.method,
-            best_params=result.best_params,
-            best_objectives=result.best_objectives,
-            n_trials=result.n_trials,
-            duration_ms=result.duration_ms,
-            param_importance=result.param_importance,
-        ),
-        meta=MetaInfo(timestamp=datetime.now(UTC).isoformat(), duration_ms=result.duration_ms),
-    )
+    """Disabled: in-sample optimization with no OOS/overfitting guard (D-89 C18)."""
+    raise DisabledEndpointError("Parameter optimization")
 
 
-@router.post("/regimes", summary="Detect market regimes", status_code=200)
+@router.post("/regimes", summary="Detect market regimes (disabled)", status_code=410)
 async def detect_regimes(request: RegimeRequest) -> Any:
-    """Detect market regimes for a symbol/date range."""
-    import pandas as pd
-
-    detector = RegimeDetector()
-    with get_db(read_only=True) as con:
-        placeholders = ",".join("?" * len(request.symbols))
-        result = con.sql(
-            f"SELECT symbol, timestamp, open, high, low, close, volume FROM ohlcv WHERE symbol IN ({placeholders}) AND timestamp >= ? AND timestamp <= ? ORDER BY timestamp",
-            params=[*request.symbols, request.start, request.end],
-        ).fetchdf()
-    if result.empty:
-        return ApiResponse(data=[], meta=MetaInfo(timestamp=datetime.now(UTC).isoformat()))
-    result.set_index("timestamp", inplace=True)
-    result.index = pd.DatetimeIndex(result.index)
-    from backend.app.infrastructure.backtest.models import RegimeConfig as RegimeCfg
-
-    regime_result = detector.detect(
-        result, RegimeCfg(method=request.method, n_states=request.n_states, window_days=request.window_days)
-    )
-    return ApiResponse(data=regime_result.model_dump(), meta=MetaInfo(timestamp=datetime.now(UTC).isoformat()))
+    """Disabled: regime detection uses full-sample HMM/quantiles (D-89 C20 look-ahead)."""
+    raise DisabledEndpointError("Market regime detection")
 
 
 @router.post("/{run_id}/report", summary="Generate backtest report", status_code=200)
@@ -363,16 +285,7 @@ async def generate_report(run_id: str, request: ReportRequest) -> Any:
     )
 
 
-@router.post("/compare", summary="Compare backtest runs", status_code=200)
+@router.post("/compare", summary="Compare backtest runs (disabled)", status_code=410)
 async def compare_backtests(request: CompareRequest) -> Any:
-    """Compare multiple backtest runs."""
-    comparator = StrategyComparator()
-    result = await comparator.compare(
-        ComparisonConfig(
-            run_ids=request.run_ids,
-            labels=request.labels,
-            include_significance=request.include_significance,
-            bootstrap_samples=request.bootstrap_samples,
-        )
-    )
-    return ApiResponse(data=result.model_dump(), meta=MetaInfo(timestamp=datetime.now(UTC).isoformat()))
+    """Disabled: comparison significance is an arbitrary two-sided approximation (D-89 C16/C17/C21)."""
+    raise DisabledEndpointError("Backtest comparison / significance")

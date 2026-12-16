@@ -56,6 +56,21 @@ class ValidationError(ApiError):
         )
 
 
+class DisabledEndpointError(ApiError):
+    """Endpoint disabled because its output is unverified (410)."""
+
+    def __init__(self, feature: str, audit_ref: str = "docs/audits/LIVE_BACKTEST_AUDIT.md (D-89)") -> None:
+        super().__init__(
+            status_code=410,
+            code="DISABLED_UNVERIFIED",
+            message=(
+                f"{feature} is disabled: its output is unverified by the live backtest audit. "
+                f"See {audit_ref}."
+            ),
+            details={"feature": feature, "audit": audit_ref},
+        )
+
+
 def _build_error_response(
     code: str,
     message: str,
