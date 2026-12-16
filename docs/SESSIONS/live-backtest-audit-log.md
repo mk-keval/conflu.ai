@@ -202,4 +202,45 @@ Append-only. Do not alter prior rows.
   - `run_portfolio` itself was not modified; the adapter wraps it.
   - Old `BacktestEngine` remains for validation modules, `deep_analysis.py`, `walk_forward.py` and `optimization.py`; deletion deferred until those callers are retired.
   - Unsupported setups, non-`fixed` sizing, short panels and span mismatches fail loudly with 422 instead of producing numbers.
+
+## Phase 3 - live trade path read-only audit (2026-12-16)
+
+- Task: audit screens -> gate -> exit rules -> workflow sizing -> journal for wrong prices, wrong stops, missed exits and rounding.
+- Gate: Phase 2 committed/pushed at `2ec5898`; Phase 3 is read-only and no source fix was requested.
+- Branch/HEAD: `research/baseline-backtesting` @ `2ec5898`.
+- GitNexus:
+  - Resource `gitnexus://repo/conflu.ai/context` first reported the index 6 commits behind HEAD.
+  - `npx gitnexus analyze` completed in 99.5s (22,855 nodes / 36,703 edges / 638 clusters / 300 flows); no stale-index warning remained.
+  - Used process-grouped `gitnexus.query` for the trade path, then direct source reads for evidence. No symbol was modified, so per-symbol impact analysis was not required.
+- Files read (code/config):
+  - `backend/app/api/routers/workflow.py` (`_attached_gate`, `_reevaluate_portfolio_fit`, enforce candidate collection, `_build_row`, sync-exits)
+  - `backend/app/domain/workflow/gate.py`, `sizing.py`, `exits.py`, `exit_policy.py`, `pending.py`, `pending_service.py`, `journal.py`, `journal_store.py`, `pnl.py`, `verification.py`
+  - `backend/app/domain/ticker_analysis/orchestrator.py`, `synthesis.py`, `macro_overlay.py`, `technical.py`
+  - `backend/app/infrastructure/professional/morning_brief.py`, `backend/app/infrastructure/professional/regime_selector.py` (targeted grep only)
+  - `config/regime_screens.yaml`
+  - `docs/PAPER_TRADING/PIPELINE_AUDIT.md` (prior context only; not modified)
+  - `docs/audits/LIVE_BACKTEST_AUDIT.md`, `docs/SESSIONS/live-backtest-audit-log.md` (gates)
+- Files written:
+  - `docs/audits/LIVE_BACKTEST_AUDIT.md` (appended Phase 3 section with 11 verdicts, counts, quotes and scope exclusions)
+  - `docs/SESSIONS/live-backtest-audit-log.md` (appended this entry)
+- Git status/diff (before commit):
+  - `git status --short` => ` M docs/SESSIONS/live-backtest-audit-log.md`, ` M docs/audits/LIVE_BACKTEST_AUDIT.md`
+  - `git diff --stat` => `docs/SESSIONS/live-backtest-audit-log.md | 43 ++++++++++++++++++++++++++++++++++++-`, `docs/audits/LIVE_BACKTEST_AUDIT.md | 83 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++`, `2 files changed, 125 insertions(+), 1 deletion(-)`.
+- Verdict counts:
+  - CONFIRMED: 7 (HIGH 4, MEDIUM 2, LOW 1)
+  - UNCLEAR: 1
+  - NOT PRESENT: 2
+  - N/A: 1
+- Findings summary:
+  - HIGH: gate evaluated pre-macro and never recomputed; macro geometry anchored to `entry_zone_high` while plan uses `entry_low`; macro size multiplier ignored by live sizing; no structural anchor falls back to a manufactured 2% stop.
+  - MEDIUM: `ranging` config unreachable from the regime label map; choppy menu trend-heavy with no cross-screen rank/daily cap.
+  - LOW: rounding/precision differs between gate/journal/fill/exit paths.
+  - UNCLEAR: family rows with no targets would never exit; live synthesis rejects them, so a read-only DB query would settle reachability.
+  - NOT PRESENT: T+1 look-ahead fills; time-stop off-by-one.
+  - N/A: 2y daily window is longer than the longest explicit 60-day hold limit in the read code.
+- Skipped / notes:
+  - No tests, backtests, servers, data downloads, DB queries, or probe scripts were run.
+  - No source/config/UI/test change was made; fixes require a separate approved task.
+  - `gitnexus_detect_changes({scope:"all",repo:"conflu.ai"})` ran before commit: `changed_count=5`, `changed_files=2`, `affected_count=0`, `risk_level=low`; only documentation sections were touched and no execution flows were affected.
+
   - `sqn`/`ulcer_index` are `null` and rendered as `—`; `win_rate` is converted to percent for the UI; domain `metrics_json` keeps signed drawdown for reports.

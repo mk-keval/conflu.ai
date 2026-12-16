@@ -851,3 +851,86 @@ UNCLEAR total: 21
 - Did not settle UNCLEAR items requiring vectorbt internal behavior, external fetcher cache semantics, or runtime execution traces.
 - Did not verify live P&L/production trading behavior; this audit is static code reading plus targeted grep/git evidence only.
 
+## Phase 3 — Live trade path audit (2026-12-16)
+
+Date: 2026-12-16
+Branch/HEAD: `research/baseline-backtesting` @ `2ec5898`
+Status: READ-ONLY. No source, config, test, UI, script, or database file was changed. GitNexus was re-indexed before this phase (`npx gitnexus analyze`, 22,855 symbols); no stale-index warning remained.
+
+Scope: the money-decision path from screen selection → morning-brief candidates → verdict/gate → macro overlay → workflow enforce → workflow sizing → pending fill/journal → exit sync. The check is whether the live path can book a wrong price, wrong stop, missed exit, or misleading rounding, using the same verdict vocabulary as A0-A3 (**CONFIRMED** / **NOT PRESENT** / **UNCLEAR** / **N/A**). Severity meanings are unchanged from the top of this document.
+
+### Findings
+
+| ID | Check | Verdict | Severity | Evidence (`file:line`) | Effect / short quote |
+|---|---|---|---|---|---|
+| P3-1 | Gate is evaluated before macro overlay and is never recomputed | CONFIRMED | HIGH | `backend/app/domain/ticker_analysis/synthesis.py:1800-1824`; `backend/app/domain/ticker_analysis/orchestrator.py:737-749`; `backend/app/domain/ticker_analysis/orchestrator.py:783-803`; `backend/app/domain/ticker_analysis/macro_overlay.py:162-187`; `backend/app/api/routers/workflow.py:452-518`, `backend/app/api/routers/workflow.py:947-961` | `synthesis.py` builds the gate from the pre-macro tuple (`gate_result = evaluate_gate(gate_input)`); `orchestrator.py` then calls `apply_macro_adjustment(...)`; `workflow.py` only rehydrates the attached gate and reevaluates Portfolio Fit. The macro stop/target and conviction rewrites therefore leave the Risk/Reward and Conviction steps stale. `gate.py:125-128` shows the stop-distance ceiling that would need recomputation: `distance = (entry - stop) / entry * 100`. |
+| P3-2 | Macro overlay anchors rewritten stop/targets to `entry_zone_high`, while the live plan uses `entry_low` as planned fill | CONFIRMED | HIGH | `backend/app/domain/ticker_analysis/synthesis.py:337-339`; `backend/app/domain/workflow/exit_policy.py:278-282`; `backend/app/domain/ticker_analysis/macro_overlay.py:163-187`; `backend/app/api/routers/workflow.py:947-961` | D-77 target selection measures R from `entry_low` (`R is measured from the planned fill: (level - entry_low) / (entry_low - stop)`), but the macro overlay uses `entry = verdict.entry_zone_high` for both `new_stop` and `new_targets`. Workflow sizing then uses `entry = v.get("entry_zone_low") or v.get("entry_zone_high")`. The journal geometry can therefore mix a zone-low planned fill with a zone-high-anchored stop/target set. |
+| P3-3 | Macro `position_size_multiplier` has no live execution consumer | CONFIRMED | HIGH | `backend/app/domain/ticker_analysis/macro_overlay.py:189-192`; `backend/app/domain/workflow/gate.py:570-575`; `backend/app/api/routers/workflow.py:947-965`, `backend/app/api/routers/workflow.py:1024` | The overlay writes `verdict.position_size_pct = round(max(0.5, min(new_size, 25.0)), 1)`, but workflow enforcement recomputes size from the post-macro stop (`size = sizing_mod.compute_position_size_pct(entry, stop, overall)`) and stores that value (`"position_size_pct": size`). The macro multiplier is only a display-level verdict field. This can invert intended macro risk reduction/increase whenever the stop rewrite changes the size formula. |
+| P3-4 | No-structural-anchor fallback manufactures a 2% stop | CONFIRMED | HIGH | `backend/app/domain/ticker_analysis/synthesis.py:273-278` | With no valid structural anchor, the code sets `stop_loss = round(entry_low * 0.98, 2)` and reports `stop set to ... (2% below entry_low)`. The stop is then used by the gate, sizing, pending-order risk cap, and exit simulation as though it were structural. |
+| P3-5 | `ranging` screen menu is dead config | CONFIRMED | MEDIUM | `config/regime_screens.yaml:51-55`; `backend/app/infrastructure/professional/morning_brief.py:59-66` | The deployed config has a `ranging:` menu, but `_REGIME_LABEL_MAP` maps only to `strong_trend`, `neutral`, `choppy`, and `high_vol`; no emitted label is `ranging`. A ranging market cannot select that menu through the live regime map. |
+| P3-6 | Choppy menu remains trend-heavy; enforce has no cross-screen rank or daily trade cap | CONFIRMED | MEDIUM | `config/regime_screens.yaml:44-49`; `backend/app/infrastructure/professional/morning_brief.py:232-244`; `backend/app/api/routers/workflow.py:659-664` | The `choppy:` menu lists `bull-flag-continuation`, `trend-pullback-v2`, and `volume-trend-accumulation` as its first three screens. Brief sections are capped per section (`section.tickers = unique_tickers[:9]`) and deduped, then enforce appends every candidate above `min_conviction` (`candidates.append((t["symbol"], t))`). No cross-screen rank, portfolio-level daily cap, or regime permission gate is visible in this path. |
+| P3-7 | Rounding/precision is inconsistent across gate, journal, fill, and exit | CONFIRMED | LOW | `backend/app/api/routers/workflow.py:976-986`; `backend/app/domain/workflow/pnl.py:129-134`; `backend/app/domain/workflow/pending.py:292`, `backend/app/domain/workflow/pending.py:333-350` | Enforce rounds journal targets to 2 decimals and computes plan metrics from those levels; `plan_metrics` rounds R to 2. Pending fills store `entry_price` at 4 decimals, but `stop_exit` stores `exit_price` at 2 while computing realized R from unrounded values. Recorded R and recorded prices can disagree by a cent-scale amount. The `min(..., cap)` before CONDITIONAL halving in `sizing.py:68-70` is not counted as a defect; it matches the documented `×0.5` rule. |
+| P3-8 | Family rows with no targets can never exit | UNCLEAR | MEDIUM (if reachable) | `backend/app/domain/workflow/exit_policy.py:478-485`; `backend/app/api/routers/workflow.py:1175-1185`; `backend/app/domain/ticker_analysis/synthesis.py:305-335` | `simulate_exit` returns `ExitSimulation(None, None, None)` when `not levels`, and sync-exits records `"exit not reached"`. Live synthesis rejects no-objective family plans (`action = "WATCH"`, `targets = []`), so script reachability depends on DB state. Settling test: read-only query for `setup_family IS NOT NULL AND (target_1 IS NULL OR target_1 = '')`; zero rows would make this NOT PRESENT in the live journal. |
+| P3-9 | T+1 look-ahead fill bug | NOT PRESENT | - | `backend/app/domain/workflow/pending.py:116-129`, `backend/app/domain/workflow/pending.py:169-220`; `backend/app/domain/workflow/pending_service.py:98-112`; `backend/app/domain/workflow/pending.py:324-360` | Eligible bars are `date > signal` and `date <= cutoff`; fill evaluation only walks those sessions and cancels an open at/below stop before entry. Same-session stops are handled explicitly after a real fill. No signal-date journal fill was found. |
+| P3-10 | Time-stop off-by-one | NOT PRESENT | - | `backend/app/domain/workflow/exits.py:71-107`, `backend/app/domain/workflow/exits.py:159-165`; `backend/app/domain/workflow/exit_policy.py:507-508`, `backend/app/domain/workflow/exit_policy.py:606-609` | Calendar cutoff conversion returns `max(before + 1, 2)` and the walker uses `bars_held = idx + 1`, matching the first bar at/after the cutoff. Bundle A uses the same `hold_limit_bars` conversion. |
+| P3-11 | 2y daily OHLCV window insufficient for live hold limits | N/A | - | `backend/app/domain/ticker_analysis/technical.py:451-458`; `backend/app/domain/ticker_analysis/synthesis.py:1955-1961`; `backend/app/domain/workflow/exit_policy.py:77-127` | Daily fetch is `period="2y"` (~500 bars); the longest explicit plan in the read code is 60 calendar days and family time stops are 10-30 days. No truncation of a live exit was found from window length. |
+
+### Phase 3 verdict counts
+
+- CONFIRMED: 7 (HIGH 4, MEDIUM 2, LOW 1)
+- UNCLEAR: 1
+- NOT PRESENT: 2
+- N/A: 1
+
+### Phase 3 evidence quotes
+
+```py
+# backend/app/domain/ticker_analysis/synthesis.py:1800-1824
+gate_input = build_gate_input(
+    ...
+    stop_loss=stop_loss,
+    targets=targets,
+    ...
+)
+gate_result = evaluate_gate(gate_input)
+```
+
+```py
+# backend/app/domain/ticker_analysis/orchestrator.py:803
+verdict = macro_overlay.apply_macro_adjustment(verdict, adjustment)
+```
+
+```py
+# backend/app/domain/ticker_analysis/macro_overlay.py:163-171
+entry = verdict.entry_zone_high
+stop_dist = abs(entry - verdict.stop_loss)
+new_stop_dist = stop_dist * adjustment.stop_multiplier
+if verdict.action in ("BUY", "ACCUMULATE", "WATCH"):
+    new_stop = entry - new_stop_dist
+verdict.stop_loss = round(new_stop, 2)
+```
+
+```py
+# backend/app/domain/workflow/exit_policy.py:278-282
+"""Pick T1/T2/T3 nearest-first inside the family band (D-77 3.2).
+
+R is measured from the planned fill: ``(level - entry_low) / (entry_low - stop)``.
+"""
+```
+
+```py
+# backend/app/domain/workflow/pending.py:125-129
+return [
+    bar for bar in ordered
+    if str(bar.get("date") or "") > signal
+    and (not cutoff or str(bar.get("date") or "") <= cutoff)
+]
+```
+
+### Phase 3 did not do
+
+- Did not change the macro overlay, gate, screens config, exits, sizing, pending fills, journal, or any other source file.
+- Did not query `data/paper_trades.db`; P3-8 remains UNCLEAR specifically because reachability needs a read-only DB check.
+- Did not run a live enforce/sync-exits cycle, tests, backtests, servers, or downloads.
+- Did not propose or apply fixes. Any source change should be a separate, approved task.
+
