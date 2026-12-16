@@ -26,16 +26,24 @@ export interface VaRResult {
 }
 
 export interface PositionSizeRequest {
-  symbols: string[];
-  method: 'atr' | 'kelly' | 'fixed';
-  cash: number;
-  params: Record<string, unknown>;
+  entry: number;
+  stop: number;
+  gate_verdict?: 'PASS' | 'CONDITIONAL' | null;
+  risk_budget_pct?: number;
+  cap_pct?: number;
+  account_value?: number | null;
 }
 
 export interface PositionSizeResult {
-  sizes: Record<string, number>;
-  method: string;
-  cash: number;
+  size_pct: number;
+  stop_distance_pct: number;
+  risk_budget_pct: number;
+  cap_pct: number;
+  gate_verdict: 'PASS' | 'CONDITIONAL' | null;
+  account_value: number | null;
+  position_value: number | null;
+  risk_dollars: number | null;
+  sizer: string;
 }
 
 export interface KellyRequest {

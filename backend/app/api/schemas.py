@@ -329,14 +329,19 @@ class RiskKellyRequest(BaseModel):
 
 
 class RiskPositionSizeRequest(BaseModel):
-    """POST /api/v1/risk/position-size request body."""
+    """POST /api/v1/risk/position-size request body.
+
+    Uses the trade-workflow stop-distance risk sizer (single source of truth).
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    symbols: list[str]
-    method: Literal["atr", "kelly", "fixed"] = "atr"
-    cash: float = 100_000.0
-    params: dict[str, Any] = Field(default_factory=dict)
+    entry: float = Field(gt=0)
+    stop: float = Field(gt=0)
+    gate_verdict: Literal["PASS", "CONDITIONAL"] | None = None
+    risk_budget_pct: float = Field(default=1.0, gt=0)
+    cap_pct: float = Field(default=25.0, gt=0)
+    account_value: float | None = Field(default=None, gt=0)
 
 
 class RiskSummaryRequest(BaseModel):

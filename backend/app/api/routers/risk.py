@@ -151,61 +151,49 @@ async def post_kelly(
 
 @router.post(
     "/position-size",
-    summary="Compute position sizes",
-    description="Compute risk-adjusted position sizes using ATR, Kelly, or fixed methods.",
+    summary="Compute position size (trade-workflow sizer)",
+    description=(
+        "Compute position size using the same stop-distance risk model as the trade workflow. "
+        "Single source of truth: domain.workflow.sizing.compute_position_size_pct."
+    ),
     status_code=200,
 )
 async def post_position_size(
     request: RiskPositionSizeRequest,
-    engine: RiskEngineDep = None,
 ) -> Any:
-    """Compute position sizes."""
-    # Load OHLCV data for position sizing
-    from backend.app.core.database import get_db
+    """Compute position size using workflow stop-distance risk model."""
+    from backend.app.domain.workflow.sizing import compute_position_size_pct, stop_distance_pct
 
-    with get_db(read_only=True) as con:
-        placeholders = ",".join("?" * len(request.symbols))
-        close_data = con.sql(
-            f"""
-            SELECT symbol, timestamp, close
-            FROM ohlcv
-            WHERE symbol IN ({placeholders}) AND timeframe = '1D'
-            ORDER BY symbol, timestamp DESC
-            LIMIT 500
-            """,
-            params=[*request.symbols],
-        ).fetchdf()
-
-    if close_data.empty:
-        return ApiResponse(
-            data={"sizes": {}, "method": request.method},
-            meta=MetaInfo(timestamp=datetime.now(UTC).isoformat()),
+    try:
+        size_pct = compute_position_size_pct(
+            request.entry,
+            request.stop,
+            request.gate_verdict,
+            cap=request.cap_pct,
+            risk_budget_pct=request.risk_budget_pct,
         )
+    except ValueError as exc:
+        from backend.app.api.exceptions import ValidationError
 
-    import pandas as pd
+        raise ValidationError(str(exc)) from exc
 
-    # Pivot to wide format for engine
-    close_pivot = close_data.pivot(index="timestamp", columns="symbol", values="close").dropna()
-
-    # Create dummy entries (all True) — last bar entry signal
-    entries = pd.DataFrame(True, index=close_pivot.index, columns=close_pivot.columns)
-
-    result = await engine.compute_position_size(
-        close=close_pivot,
-        entries=entries,
-        method=request.method,
-        cash=request.cash,
-        params=request.params,
-    )
-
-    sizes: dict[str, float] = {}
-    if result is not None and not result.empty:
-        last_row = result.iloc[-1]
-        for col in result.columns:
-            sizes[str(col)] = float(last_row[col])
+    distance_pct = stop_distance_pct(request.entry, request.stop)
+    account_value = request.account_value
+    position_value = round(account_value * size_pct / 100, 2) if account_value is not None else None
+    risk_dollars = round(account_value * request.risk_budget_pct / 100, 2) if account_value is not None else None
 
     return ApiResponse(
-        data={"sizes": sizes, "method": request.method, "cash": request.cash},
+        data={
+            "size_pct": size_pct,
+            "stop_distance_pct": round(distance_pct, 4),
+            "risk_budget_pct": request.risk_budget_pct,
+            "cap_pct": request.cap_pct,
+            "gate_verdict": request.gate_verdict,
+            "account_value": account_value,
+            "position_value": position_value,
+            "risk_dollars": risk_dollars,
+            "sizer": "workflow_stop_distance",
+        },
         meta=MetaInfo(timestamp=datetime.now(UTC).isoformat()),
     )
 
