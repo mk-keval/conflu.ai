@@ -4,12 +4,7 @@ import { AppShell } from './components/layout/AppShell';
 import { ScreenerPage } from './components/screener';
 import { SharedScreenerView } from './components/screener/SharedScreenerView';
 import { ChartsPage } from './components/charts';
-import {
-  BacktestPage,
-  BacktestResultPage,
-  ComparisonDashboard,
-  FilterSweepPage,
-} from './components/backtest';
+import { BacktestPage, BacktestResultPage } from './components/backtest';
 import { RiskPage } from './components/risk';
 import { SectorRotationPage } from './components/sector-rotation';
 import { TickerAnalysisPage } from './components/ticker-analysis/TickerAnalysisPage';
@@ -52,12 +47,9 @@ export function App() {
         <Route path="/workflow" element={<WorkflowPage />} />
         <Route path="/charts" element={<ChartsPage />} />
         <Route path="/backtest" element={<BacktestPage />} />
-        <Route path="/backtest/filter-sweep" element={<FilterSweepPage />} />
-        <Route
-          path="/backtest/result/:runId"
-          element={<BacktestResultPage />}
-        />
-        <Route path="/backtest/compare" element={<ComparisonDashboard />} />
+        <Route path="/backtest/result/:runId" element={<BacktestResultPage />} />
+        <Route path="/backtest/filter-sweep" element={<Navigate to="/backtest" replace />} />
+        <Route path="/backtest/compare" element={<Navigate to="/backtest" replace />} />
         <Route path="/risk" element={<RiskPage />} />
         <Route path="/portfolio" element={<PortfolioPage />} />
         <Route path="/ticker/:symbol" element={<TickerAnalysisPage />} />

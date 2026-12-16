@@ -1,12 +1,9 @@
-import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { fetchBacktest } from '@/api/backtest';
 import { useBacktestStore } from '@/store/backtest';
 import { BacktestForm } from './BacktestForm';
 import { BacktestResult } from './BacktestResult';
-import { ComparisonDashboard } from './ComparisonDashboard';
 import { ErrorBoundary } from '@/components/layout/ErrorBoundary';
-import { OptimizationForm } from './OptimizationForm';
 import { cn } from '@/lib/cn';
 
 function RecentRuns() {
@@ -87,11 +84,8 @@ function RecentRunItem({
   );
 }
 
-const TABS = ['Run', 'Optimize', 'Compare'] as const;
-
 function BacktestContent() {
   const { selectedRunId } = useBacktestStore();
-  const [activeTab, setActiveTab] = useState<(typeof TABS)[number]>('Run');
 
   if (selectedRunId) {
     return (
@@ -103,43 +97,20 @@ function BacktestContent() {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="border-dark-600 flex border-b px-4">
-        {TABS.map((tab) => (
-          <button
-            key={tab}
-            onClick={() => setActiveTab(tab)}
-            className={cn(
-              '-mb-px border-b-2 px-4 py-2 text-xs font-medium transition-colors',
-              activeTab === tab
-                ? 'border-accent text-accent'
-                : 'text-dark-400 hover:text-dark-200 border-transparent'
-            )}
-          >
-            {tab}
-          </button>
-        ))}
+      <div className="mx-4 mt-4 rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+        <span className="font-semibold">Unverified backtest.</span> This engine
+        has not passed the D-89 live-backtest audit (timing, sizing, cash, and
+        metric issues were found). Do not use these results for live decisions.
+        Walk-forward, Monte Carlo, comparison, optimization, and filter sweep
+        are disabled until replaced.
       </div>
       <div className="flex flex-1 gap-4 p-4">
-        {activeTab === 'Run' && (
-          <>
-            <div className="w-80 shrink-0">
-              <BacktestForm />
-            </div>
-            <div className="flex-1">
-              <RecentRuns />
-            </div>
-          </>
-        )}
-        {activeTab === 'Optimize' && (
-          <div className="mx-auto w-full max-w-lg">
-            <OptimizationForm />
-          </div>
-        )}
-        {activeTab === 'Compare' && (
-          <div className="mx-auto w-full max-w-2xl">
-            <ComparisonDashboard />
-          </div>
-        )}
+        <div className="w-80 shrink-0">
+          <BacktestForm />
+        </div>
+        <div className="flex-1">
+          <RecentRuns />
+        </div>
       </div>
     </div>
   );

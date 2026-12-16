@@ -112,6 +112,9 @@ export function BacktestResult({ runId }: BacktestResultProps) {
         >
           ← Back
         </button>
+        <span className="ml-2 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[10px] font-medium text-amber-200">
+          Unverified (D-89 audit)
+        </span>
         <div>
           <h2 className="text-dark-50 text-base font-semibold">
             Backtest Result
