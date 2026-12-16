@@ -6,7 +6,7 @@ import { EducationTooltip } from '@/components/professional/EducationTooltip';
 
 interface MetricItem {
   label: string;
-  value: string | number;
+  value: string | number | null;
   color?: 'gain' | 'loss' | 'neutral';
   metricKey: string;
 }
@@ -26,7 +26,7 @@ function MetricCard({
         <EducationTooltip
           metricKey={metricKey}
           metricLabel={label}
-          metricValue={String(value)}
+          metricValue={value === null ? '—' : String(value)}
           compact
         />
       </div>
@@ -38,7 +38,7 @@ function MetricCard({
           color === 'neutral' && 'text-dark-50'
         )}
       >
-        {value}
+        {value === null ? '—' : value}
       </p>
     </div>
   );
@@ -77,8 +77,14 @@ export function MetricsCards({ metrics }: { metrics: Metrics }) {
     },
     {
       label: 'Calmar Ratio',
-      value: formatNumber(metrics.calmar_ratio, 2),
-      color: metrics.calmar_ratio >= 1 ? 'gain' : 'neutral',
+      value:
+        metrics.calmar_ratio === null
+          ? null
+          : formatNumber(metrics.calmar_ratio, 2),
+      color:
+        metrics.calmar_ratio !== null && metrics.calmar_ratio >= 1
+          ? 'gain'
+          : 'neutral',
       metricKey: 'calmar_ratio',
     },
     {
@@ -112,19 +118,31 @@ export function MetricsCards({ metrics }: { metrics: Metrics }) {
     },
     {
       label: 'SQN',
-      value: formatNumber(metrics.sqn, 2),
-      color: metrics.sqn >= 2 ? 'gain' : metrics.sqn >= 1 ? 'neutral' : 'loss',
+      value: metrics.sqn === null ? null : formatNumber(metrics.sqn, 2),
+      color:
+        metrics.sqn === null
+          ? 'neutral'
+          : metrics.sqn >= 2
+            ? 'gain'
+            : metrics.sqn >= 1
+              ? 'neutral'
+              : 'loss',
       metricKey: 'sqn',
     },
     {
       label: 'Ulcer Index',
-      value: formatNumber(metrics.ulcer_index, 2),
+      value:
+        metrics.ulcer_index === null
+          ? null
+          : formatNumber(metrics.ulcer_index, 2),
       color:
-        metrics.ulcer_index < 5
-          ? 'gain'
-          : metrics.ulcer_index < 15
-            ? 'neutral'
-            : 'loss',
+        metrics.ulcer_index === null
+          ? 'neutral'
+          : metrics.ulcer_index < 5
+            ? 'gain'
+            : metrics.ulcer_index < 15
+              ? 'neutral'
+              : 'loss',
       metricKey: 'ulcer_index',
     },
   ];

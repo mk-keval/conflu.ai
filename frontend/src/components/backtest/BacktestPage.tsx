@@ -97,12 +97,12 @@ function BacktestContent() {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="mx-4 mt-4 rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-        <span className="font-semibold">Unverified backtest.</span> This engine
-        has not passed the D-89 live-backtest audit (timing, sizing, cash, and
-        metric issues were found). Do not use these results for live decisions.
-        Walk-forward, Monte Carlo, comparison, optimization, and filter sweep
-        are disabled until replaced.
+      <div className="mx-4 mt-4 rounded border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-xs text-sky-200">
+        <span className="font-semibold">Research engine.</span> Runs use the
+        same data, signals, ATR exits, sizing and metrics as the published
+        research baseline — a lab for testing ideas, not live-decision evidence.
+        Walk-forward, Monte Carlo, optimizer, comparison, regime detection and
+        filter sweep stay disabled until verified (D-89).
       </div>
       <div className="flex flex-1 gap-4 p-4">
         <div className="w-80 shrink-0">

@@ -139,3 +139,67 @@ Append-only. Do not alter prior rows.
   - Did not audit UNUSED modules beyond reachability classification.
   - Did not add fix/retirement recommendations.
   - Fixed an accidental whole-file line-ending rewrite during A3 drafting by restoring from HEAD and reapplying only the A3 section (final diff scoped to A3 section).
+
+## Phase 1 - disable unverified tools + workflow sizing (2026-12-15)
+
+- Task: Phase 1 remediation of D-89 findings (disable misleading analytics, align risk sizing, label remaining backtest page).
+- Gate: A0-A3 complete; D-89 A3 hash placeholder filled.
+- Commits (all pushed to `research/baseline-backtesting`):
+  - `bb972f9` docs(decisions): fill D-89 A3 commit hash
+  - `c09e6b3` api(backtest): disable unverified analysis endpoints
+  - `8200d4c` fix(risk): use workflow stop-distance sizer
+  - `fcb6c31` ui(backtest): hide unverified tools and label page
+  - `2834e58` test(api): cover disabled backtest tools and workflow sizing
+- Files read:
+  - `backend/app/api/routers/backtest.py`, `backend/app/api/routers/filter_sweep.py`, `backend/app/api/exceptions.py`
+  - `backend/app/api/routers/risk.py`, `backend/app/infrastructure/risk/position_sizing.py`
+  - `frontend/src/components/backtest/BacktestPage.tsx`, `frontend/src/App.tsx`, `frontend/src/types/backtest.ts`
+  - `docs/DECISIONS/D-89-live-backtest-audit.md`
+- Files written:
+  - API routes now raise `DisabledEndpointError` (410 `DISABLED_UNVERIFIED`) for walk-forward, Monte Carlo, optimizer, regimes, comparison and filter sweeps.
+  - Risk position-size route now uses `compute_position_size_pct` from the workflow path.
+  - Backtest UI hides disabled tools and showed the D-89 unverified banner.
+  - `backend/tests/test_phase1_api_honesty.py` added.
+  - This log entry.
+- Verification:
+  - `python -m pytest backend/tests/test_phase1_api_honesty.py -q` => 9 passed.
+  - Phase 1 + sizing/walk-forward/Monte Carlo focused suite => 45 passed.
+  - `cd frontend; npx tsc --noEmit --project tsconfig.json` passed.
+- Notes:
+  - `/api/v1/backtest/{run_id}/report` stayed enabled for stored metrics only.
+  - Disabling was implemented with a dedicated exception, not code deletion, so it is easy to undo.
+
+## Phase 2 - research engine behind the backtest API (2026-12-16)
+
+- Task: replace the remaining unverified `/backtest` runtime path with a thin adapter around the trusted research engine; keep old engine code for validation callers.
+- Gate: Phase 1 tests passed and pushed at `2834e58`.
+- Files read:
+  - `backend/app/research/engine.py`, `data.py`, `metrics.py`, `setups.py`, `indicators.py`
+  - `scripts/run_research_baseline.py` (pipeline/validation rules, seed 42, span tolerance, evaluation window)
+  - `backend/app/api/dependencies.py`, `api/routers/backtest.py`, `api/schemas.py`
+  - `backend/app/core/database.py` (backtest table DDL and DuckDB row behaviour)
+  - `frontend/src/components/backtest/*`, `frontend/src/api/backtest.ts`, `frontend/src/types/backtest.ts`
+- Files written (included in this commit; commit hash is the hash of the commit containing this entry):
+  - `backend/app/infrastructure/backtest/research_adapter.py` (new): span-keyed data load, setup signals, ATR exits, next-open entries, fixed ATR-risk sizing, seed 42, research metrics, caveats, persistence.
+  - `backend/app/api/dependencies.py`: backtest dependency now returns `ResearchBacktestAdapter`.
+  - `backend/app/api/routers/backtest.py`: `POST /api/v1/backtest` runs the adapter; `GET` result/trades/equity and report endpoints now handle DuckDB tuple rows; report reads domain `metrics_json`.
+  - `backend/app/api/schemas.py`: result contract adds `engine`, `setup`, `caveats`, `start`, `end`.
+  - `frontend/src/types/backtest.ts`: research setup list and nullable metric fields.
+  - `frontend/src/components/backtest/BacktestForm.tsx`: setup/risk-per-trade inputs; old sizing picker removed.
+  - `frontend/src/components/backtest/BacktestPage.tsx`, `BacktestResult.tsx`: research-engine label and caveat list; `RegimeTimeline` removed from result view.
+  - `frontend/src/components/backtest/MetricsCards.tsx`: `—` for unsupported `sqn`/`ulcer`/`calmar`.
+  - `backend/tests/test_phase2_research_adapter.py` (new): adapter/API/persistence/tuple-row/report tests.
+  - This log entry.
+- GitNexus impact:
+  - `get_backtest_engine`, `run_backtest`, `get_backtest`, `get_backtest_trades`, `get_backtest_equity`, `generate_report`, `BacktestResult`, `MetricsCards`, `BacktestForm`, `BacktestPage`: all LOW upstream risk.
+  - `gitnexus_detect_changes({scope:"all",repo:"conflu.ai"})` reported aggregate HIGH because the UI render chain plus backtest route were touched; per-symbol impacts were LOW, as expected.
+- Verification:
+  - `python -m pytest backend/tests/test_phase2_research_adapter.py -q` => 12 passed.
+  - Phase 1 + Phase 2 + sizing/walk-forward/Monte Carlo focused suite => 57 passed.
+  - `cd frontend; npx tsc --noEmit --project tsconfig.json` passed.
+  - Full backend suite => 4 failed, 1255 passed, 42 warnings; the 4 failures are the pre-existing date-dependent `test_insider_cluster.py` `W-SUN` week-boundary tests (today is Wednesday 2026-12-16), unrelated to Phase 2 and untouched by this change.
+- Notes:
+  - `run_portfolio` itself was not modified; the adapter wraps it.
+  - Old `BacktestEngine` remains for validation modules, `deep_analysis.py`, `walk_forward.py` and `optimization.py`; deletion deferred until those callers are retired.
+  - Unsupported setups, non-`fixed` sizing, short panels and span mismatches fail loudly with 422 instead of producing numbers.
+  - `sqn`/`ulcer_index` are `null` and rendered as `—`; `win_rate` is converted to percent for the UI; domain `metrics_json` keeps signed drawdown for reports.

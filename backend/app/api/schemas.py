@@ -144,7 +144,7 @@ class BacktestRequest(BaseModel):
 
 
 class BacktestResultData(BaseModel):
-    """Backtest result summary."""
+    """Backtest result summary from the research engine."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -154,6 +154,11 @@ class BacktestResultData(BaseModel):
     metrics: Any | None = None
     trades_count: int = 0
     duration_ms: float = 0.0
+    engine: str = "research"
+    setup: str | None = None
+    caveats: list[str] = Field(default_factory=list)
+    start: datetime | None = None
+    end: datetime | None = None
 
 
 # ── Phase 9: Advanced Backtest Schemas ──

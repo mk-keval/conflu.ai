@@ -4,13 +4,14 @@ import { useNavigate } from 'react-router-dom';
 import { runBacktest } from '@/api/backtest';
 import { useBacktestStore } from '@/store/backtest';
 import { cn } from '@/lib/cn';
-import type { BacktestRequest } from '@/types/backtest';
+import type { BacktestRequest, ResearchSetup } from '@/types/backtest';
 
-const POSITION_SIZING_OPTIONS = [
-  { value: 'fixed', label: 'Fixed' },
-  { value: 'atr', label: 'ATR-based' },
-  { value: 'kelly', label: 'Kelly' },
-] as const;
+const SETUP_OPTIONS: ReadonlyArray<{ value: ResearchSetup; label: string }> = [
+  { value: 'statistical_mean_reversion', label: 'Statistical Mean Reversion' },
+  { value: 'breakout_52week', label: '52-Week Breakout' },
+  { value: 'low_vol_setup', label: 'Low Volatility' },
+  { value: 'volume_trend_accumulation', label: 'Volume Trend Accumulation' },
+];
 
 interface FormState {
   symbols: string;
@@ -19,19 +20,23 @@ interface FormState {
   initial_cash: number;
   fees_bps: number;
   slippage_bps: number;
-  position_sizing: 'fixed' | 'atr' | 'kelly';
+  setup: ResearchSetup;
+  risk_pct: number;
 }
 
 const defaults: FormState = {
   symbols: 'AAPL,MSFT',
-  start: new Date(Date.now() - 90 * 24 * 60 * 60 * 1000)
+  // The research engine needs ~200 bars of warm-up for ema200; three years
+  // keeps the default window honest and avoids a rejected short panel.
+  start: new Date(Date.now() - 3 * 365 * 24 * 60 * 60 * 1000)
     .toISOString()
     .split('T')[0],
   end: new Date().toISOString().split('T')[0],
   initial_cash: 100_000,
   fees_bps: 10,
   slippage_bps: 5,
-  position_sizing: 'fixed',
+  setup: 'statistical_mean_reversion',
+  risk_pct: 0.5,
 };
 
 export function BacktestForm() {
@@ -63,9 +68,14 @@ export function BacktestForm() {
       initial_cash: form.initial_cash,
       fees_bps: form.fees_bps,
       slippage_bps: form.slippage_bps,
-      position_sizing: form.position_sizing,
+      // Sizing is ATR risk based inside the research engine; the old fixed/ATR/
+      // Kelly picker is intentionally gone (D-89).
+      position_sizing: 'fixed',
       sizing_params: {},
-      signal_params: {},
+      signal_params: {
+        setup: form.setup,
+        risk_pct: form.risk_pct,
+      },
     };
 
     mutation.mutate(body);
@@ -157,28 +167,46 @@ export function BacktestForm() {
         </div>
       </div>
 
-      {/* Position Sizing */}
+      {/* Setup (research engine) */}
       <div>
         <label className="text-dark-300 mb-1 block text-xs">
-          Position Sizing
+          Setup (research engine)
         </label>
-        <div className="flex gap-2">
-          {POSITION_SIZING_OPTIONS.map((opt) => (
-            <button
-              key={opt.value}
-              type="button"
-              onClick={() => update('position_sizing', opt.value)}
-              className={cn(
-                'flex-1 rounded px-3 py-1.5 text-xs font-medium transition-colors',
-                form.position_sizing === opt.value
-                  ? 'bg-accent text-white'
-                  : 'bg-dark-800 border-dark-500 text-dark-200 hover:bg-dark-600 border'
-              )}
-            >
+        <select
+          value={form.setup}
+          onChange={(e) => update('setup', e.target.value as ResearchSetup)}
+          className="border-dark-500 bg-dark-700 text-dark-50 w-full rounded border px-3 py-1.5 text-sm focus:border-accent focus:outline-none"
+        >
+          {SETUP_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>
               {opt.label}
-            </button>
+            </option>
           ))}
-        </div>
+        </select>
+        <p className="text-dark-400 mt-1 text-[10px]">
+          Signals use the published research rules with ATR stops and next-open
+          entries. Position sizing is ATR risk based (fixed setting).
+        </p>
+      </div>
+
+      {/* Risk per trade */}
+      <div>
+        <label className="text-dark-300 mb-1 block text-xs">
+          Risk per trade (%)
+        </label>
+        <input
+          type="number"
+          value={form.risk_pct}
+          onChange={(e) => update('risk_pct', Number(e.target.value))}
+          min={0.05}
+          max={5}
+          step={0.05}
+          className="border-dark-500 bg-dark-700 text-dark-50 w-full rounded border px-3 py-1.5 text-sm focus:border-accent focus:outline-none"
+        />
+        <p className="text-dark-400 mt-1 text-[10px]">
+          Needs ~220 daily bars per symbol for indicator warm-up; shorter
+          windows are rejected instead of reported as results.
+        </p>
       </div>
 
       {/* Submit */}

@@ -9,7 +9,6 @@ import { SkeletonCard } from '@/components/layout/LoadingSkeleton';
 import { MetricsCards } from './MetricsCards';
 import { EquityCurveChart } from './EquityCurveChart';
 import { DrawdownChart } from './DrawdownChart';
-import { RegimeTimeline } from './RegimeTimeline';
 import { ReportDownload } from './ReportDownload';
 import { TradesTable } from './TradesTable';
 import type { WSMessage, WSBacktestUpdate } from '@/types/ws';
@@ -112,8 +111,8 @@ export function BacktestResult({ runId }: BacktestResultProps) {
         >
           ← Back
         </button>
-        <span className="ml-2 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[10px] font-medium text-amber-200">
-          Unverified (D-89 audit)
+        <span className="ml-2 rounded border border-sky-500/40 bg-sky-500/10 px-2 py-1 text-[10px] font-medium text-sky-200">
+          Research engine{result?.setup ? ` · ${result.setup}` : ''}
         </span>
         <div>
           <h2 className="text-dark-50 text-base font-semibold">
@@ -135,6 +134,17 @@ export function BacktestResult({ runId }: BacktestResultProps) {
         </div>
       </div>
 
+      {result?.caveats && result.caveats.length > 0 && (
+        <div className="border-dark-600 bg-dark-800 rounded border p-3 text-[11px] text-dark-300">
+          <p className="text-dark-200 mb-1 font-semibold">Caveats</p>
+          <ul className="list-inside list-disc space-y-0.5">
+            {result.caveats.map((caveat) => (
+              <li key={caveat}>{caveat}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {/* Metrics */}
       {result?.metrics && <MetricsCards metrics={result.metrics} />}
 
@@ -153,9 +163,6 @@ export function BacktestResult({ runId }: BacktestResultProps) {
 
       {/* Trades */}
       {trades && !tradesLoading && <TradesTable trades={trades} />}
-
-      {/* Regime Timeline */}
-      {result && <RegimeTimeline runId={runId} symbol={result.symbol} />}
 
       {/* Report Download */}
       <ReportDownload runId={runId} />

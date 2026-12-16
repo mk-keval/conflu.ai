@@ -12,9 +12,9 @@ from fastapi import Depends
 
 
 async def get_backtest_engine() -> object:
-    """Dependency that provides a BacktestEngine instance."""
-    from backend.app.infrastructure.backtest.engine import BacktestEngine
-    return BacktestEngine()
+    """Dependency that provides the trusted research-backed backtest adapter."""
+    from backend.app.infrastructure.backtest.research_adapter import ResearchBacktestAdapter
+    return ResearchBacktestAdapter()
 
 
 async def get_risk_engine() -> object:

@@ -17,20 +17,34 @@ export interface BacktestResultData {
   metrics: Metrics | null;
   trades_count: number;
   duration_ms: number;
+  engine?: string;
+  setup?: string | null;
+  caveats?: string[];
+  start?: string | null;
+  end?: string | null;
 }
 
 export interface Metrics {
   sharpe_ratio: number;
   sortino_ratio: number;
-  calmar_ratio: number;
+  calmar_ratio: number | null;
   max_drawdown_pct: number;
   win_rate: number;
   total_return_pct: number;
   profit_factor: number;
   expectancy: number;
-  sqn: number;
-  ulcer_index: number;
+  sqn: number | null;
+  ulcer_index: number | null;
 }
+
+export const RESEARCH_SETUPS = [
+  'statistical_mean_reversion',
+  'breakout_52week',
+  'low_vol_setup',
+  'volume_trend_accumulation',
+] as const;
+
+export type ResearchSetup = (typeof RESEARCH_SETUPS)[number];
 
 export interface Trade {
   run_id: string;
