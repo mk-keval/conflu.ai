@@ -153,59 +153,81 @@ def apply_macro_adjustment(verdict: AnalysisVerdict, adjustment: MacroAdjustment
             targets=[],
             risk_reward=None,
             position_size_pct=0,
+            macro_size_multiplier=0.0,
             key_red_flags=["Macro skip: " + "; ".join(adjustment.notes)] if adjustment.notes else ["Macro skip"],
             buy_triggers=[],
             sell_triggers=["Macro regime unfavorable — do not trade"],
             thesis="Trade skipped due to extreme macro regime. " + "; ".join(adjustment.notes),
         )
-    
+
+    is_long = verdict.action in ("BUY", "ACCUMULATE", "WATCH", "STRONG BUY")
+    # P3-2 A+D: anchor to planned fill (entry_basis when present, else entry_low for longs).
+    entry_anchor: float | None = None
+    if verdict.entry_basis is not None:
+        entry_anchor = verdict.entry_basis
+    if entry_anchor is None:
+        entry_anchor = verdict.entry_zone_low if is_long else verdict.entry_zone_high
+    if entry_anchor is None:
+        entry_anchor = verdict.entry_zone_high if is_long else verdict.entry_zone_low
+
     # Adjust stop loss
-    if verdict.stop_loss is not None and verdict.entry_zone_high is not None:
-        entry = verdict.entry_zone_high
-        stop_dist = abs(entry - verdict.stop_loss)
+    original_stop = verdict.stop_loss
+    if verdict.stop_loss is not None and entry_anchor is not None:
+        stop_dist = abs(entry_anchor - verdict.stop_loss)
         new_stop_dist = stop_dist * adjustment.stop_multiplier
-        if verdict.action in ("BUY", "ACCUMULATE", "WATCH"):
-            new_stop = entry - new_stop_dist
+        if is_long:
+            new_stop = entry_anchor - new_stop_dist
         else:
-            new_stop = entry + new_stop_dist
+            new_stop = entry_anchor + new_stop_dist
         verdict.stop_loss = round(new_stop, 2)
-    
-    # Adjust targets (keep same R:R ratio)
-    if verdict.stop_loss is not None and verdict.targets:
-        entry = verdict.entry_zone_high
-        if entry and verdict.stop_loss:
-            risk_per_share = abs(entry - verdict.stop_loss)
-            new_targets = []
-            for i, target in enumerate(verdict.targets):
-                target_dist = abs(target - entry)
-                rr = target_dist / risk_per_share if risk_per_share > 0 else 1.5
-                new_target_dist = risk_per_share * rr
-                if target > entry:
-                    new_targets.append(round(entry + new_target_dist, 2))
-                else:
-                    new_targets.append(round(entry - new_target_dist, 2))
-            verdict.targets = new_targets
-    
-    # Adjust position size
+
+    # Adjust targets (keep same R:R ratio relative to planned entry anchor)
+    if original_stop is not None and verdict.stop_loss is not None and verdict.targets and entry_anchor is not None:
+        original_risk = abs(entry_anchor - original_stop)
+        new_risk = abs(entry_anchor - verdict.stop_loss)
+        new_targets = []
+        for target in verdict.targets:
+            if original_risk <= 0 or new_risk <= 0:
+                new_targets.append(target)
+                continue
+            rr = abs(target - entry_anchor) / original_risk
+            new_target_dist = new_risk * rr
+            if target >= entry_anchor:
+                new_targets.append(round(entry_anchor + new_target_dist, 2))
+            else:
+                new_targets.append(round(entry_anchor - new_target_dist, 2))
+        verdict.targets = new_targets
+
+    # Recompute displayed R:R from post-macro geometry (planned-fill basis).
+    if verdict.stop_loss is not None and entry_anchor is not None and verdict.targets:
+        risk = abs(entry_anchor - verdict.stop_loss)
+        if risk > 0:
+            if is_long:
+                verdict.risk_reward = round((verdict.targets[0] - entry_anchor) / risk, 2)
+            else:
+                verdict.risk_reward = round((entry_anchor - verdict.targets[0]) / risk, 2)
+
+    # P3-3 A/D: expose macro multiplier; workflow applies it to risk-based size.
+    verdict.macro_size_multiplier = round(max(0.2, min(adjustment.position_size_multiplier, 1.5)), 4)
     if verdict.position_size_pct > 0:
-        new_size = verdict.position_size_pct * adjustment.position_size_multiplier
+        new_size = verdict.position_size_pct * verdict.macro_size_multiplier
         verdict.position_size_pct = round(max(0.5, min(new_size, 25.0)), 1)
-    
+
     # Adjust conviction
     new_conviction = adjustment.conviction_adjustment + verdict.conviction
     verdict.conviction = max(1, min(10, new_conviction))
-    
+
     # Add macro notes to thesis
     if adjustment.notes:
         macro_note = "Macro: " + "; ".join(adjustment.notes)
         verdict.thesis = macro_note + " | " + verdict.thesis
-    
+
     # Add quality bias note if boosted
     if adjustment.quality_bias_boost > 0:
         verdict.key_red_flags.append(
             f"Macro quality bias: favor high-quality names (boost +{adjustment.quality_bias_boost:.0%})"
         )
-    
+
     return verdict
 
 

@@ -298,6 +298,9 @@ class AnalysisVerdict(BaseModel):
     targets: list[float] = []
     risk_reward: float | None = None
     position_size_pct: float = 0
+    # Macro regime multiplier (1.0 = neutral). Workflow sizing applies this to
+    # risk-based size so macro risk controls affect live execution, not only display.
+    macro_size_multiplier: float = 1.0
     # Critical issues that override/downgrade the action (distinct from
     # advisory red flags so the UI can render them as blocking conditions).
     dealbreakers: list[str] = []

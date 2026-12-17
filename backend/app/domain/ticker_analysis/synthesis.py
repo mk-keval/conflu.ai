@@ -249,13 +249,29 @@ def _enforce_plan_geometry_invariants(
         stop_loss = structural_stop
         all_findings.append(f"🔧 Stop repaired to structural anchor: {stop_loss:.2f} (was inside entry zone)")
     elif structural_stop is not None and structural_stop >= entry_low:
-        # Structural anchor is at/above entry zone - widen entry zone down to structure*0.99
-        new_entry_low = round(structural_stop * 0.99, 2)
-        zone_width_pct = ((entry_high - new_entry_low) / ((entry_high + new_entry_low) / 2)) * 100
-        
-        if zone_width_pct > 15:
-            # Zone too wide - downgrade to WATCH
-            reason = f"Geometry invariant failed: cannot anchor stop outside entry zone within 15% width (zone={zone_width_pct:.1f}%)"
+        # Structural anchor is at/above entry zone - cannot place a real stop below entry.
+        reason = (
+            f"Geometry invariant failed: structural stop anchor {structural_stop:.2f} is not below "
+            f"entry low {entry_low:.2f}; refusing manufactured stop"
+        )
+        dealbreakers.append(reason)
+        all_findings.append(f"⚠️ {reason}")
+        action = "WATCH"
+        conviction = min(conviction, 4)
+        entry_low = None
+        entry_high = None
+        stop_loss = None
+        targets = []
+        rr = None
+    else:
+        # No valid structural anchor available (common ATH/breakout). D-lite:
+        # never manufacture fixed 2%; allow only an existing below-entry
+        # volatility/risk stop (ATR/risk-derived), explicitly labeled.
+        if stop_loss >= entry_low:
+            reason = (
+                f"Geometry invariant failed: no structural stop anchor below entry low {entry_low:.2f}; "
+                "refusing manufactured stop"
+            )
             dealbreakers.append(reason)
             all_findings.append(f"⚠️ {reason}")
             action = "WATCH"
@@ -266,17 +282,13 @@ def _enforce_plan_geometry_invariants(
             targets = []
             rr = None
         else:
-            # Widen entry zone and recompute stop below it
-            entry_low = new_entry_low
-            stop_loss = round(entry_low * 0.98, 2)  # 2% below widened entry low
-            all_findings.append(f"🔧 Entry zone widened to {entry_low:.2f}–{entry_high:.2f}, stop set to {stop_loss:.2f}")
-    else:
-        # No valid structural anchor available
-        if stop_loss >= entry_low:
-            # Current stop is too high - use percentage stop to ensure it's below entry_low
-            stop_loss = round(entry_low * 0.98, 2)  # 2% below entry_low
-            all_findings.append(f"🔧 No structural anchor: stop set to {stop_loss:.2f} (2% below entry_low)")
-        # else: current stop is already below entry_low and we have no structural anchor, so keep it as-is
+            # Keep existing stop but mark it as non-structural/volatility-based.
+            all_findings.append(
+                f"⚠️ No structural anchor found; using existing non-structural volatility stop {stop_loss:.2f} (ATR/risk-derived)"
+            )
+            dealbreakers.append(
+                "Non-structural stop: no swing-low anchor found; stop is volatility/risk-derived (conditional)"
+            )
 
     # Levels may have been stripped by an invariant-1 downgrade.
     if entry_low is None or entry_high is None or stop_loss is None:
@@ -712,6 +724,7 @@ def synthesise(
     technical_weekly: TechnicalAnalysis | None = None,
     options_flow: dict[str, Any] | None = None,
     setup_family: str | None = None,
+    macro_regime: dict[str, Any] | None = None,
 ) -> AnalysisVerdict:
     """Combine all module outputs into a final actionable verdict.
 
@@ -1789,14 +1802,77 @@ def synthesise(
                 f"⚠️ Binary risk: earnings in {earnings.days_until_earnings}d — size down through the print"
             ]
 
-# Compute gate
+    # P3-1 B: apply macro before gate so gate evaluates final post-macro geometry.
+    macro_notes: list[str] = []
+    macro_size_multiplier = 1.0
+    if macro_regime:
+        try:
+            from backend.app.domain.ticker_analysis.macro_overlay import get_macro_adjustment, apply_macro_adjustment
+            action_to_score = {
+                "BUY": 0.8, "ACCUMULATE": 0.4, "WATCH": 0.1,
+                "HOLD": -0.1, "REDUCE": -0.4, "AVOID": -0.8,
+            }
+            macro_weighted = action_to_score.get(action, 0.0)
+            provisional = AnalysisVerdict(
+                action=action,
+                conviction=conviction,
+                entry_zone_low=entry_low,
+                entry_zone_high=entry_high,
+                stop_loss=stop_loss,
+                targets=targets,
+                risk_reward=rr,
+                position_size_pct=position_size,
+                trade_plan=trade_plan,
+                dealbreakers=list(dealbreakers),
+                key_red_flags=dealbreakers + [f for f in all_red_flags if f not in dealbreakers][:5],
+                buy_triggers=buy_triggers[:3],
+                sell_triggers=sell_triggers[:3],
+                thesis=thesis,
+                gate=None,
+                binary_risk=binary_risk,
+                earnings_date=earnings_date_str,
+                entry_basis=entry_basis,
+                structural_stop_level=structural_stop_level,
+                structural_target_levels=structural_target_levels,
+                plan_rejection=plan_rejection,
+                macro_size_multiplier=1.0,
+            )
+            adjustment = get_macro_adjustment(
+                vix=float(macro_regime.get("vix", 20.0)),
+                composite_score=float(macro_regime.get("composite_score", 50.0)),
+                risk_appetite_score=float(macro_regime.get("risk_appetite_score", 50.0)),
+                sector_breadth_pct=float(macro_regime.get("sector_breadth_pct", 50.0)),
+                safe_haven_score=float(macro_regime.get("safe_haven_score", 50.0)),
+                weighted_score=macro_weighted,
+                verdict=provisional,
+            )
+            provisional = apply_macro_adjustment(provisional, adjustment)
+            action = provisional.action
+            conviction = provisional.conviction
+            entry_low = provisional.entry_zone_low
+            entry_high = provisional.entry_zone_high
+            stop_loss = provisional.stop_loss
+            targets = list(provisional.targets or [])
+            rr = provisional.risk_reward
+            position_size = provisional.position_size_pct
+            trade_plan = provisional.trade_plan
+            thesis = provisional.thesis
+            dealbreakers = list(provisional.dealbreakers or [])
+            macro_notes = list(adjustment.notes or [])
+            macro_size_multiplier = float(getattr(provisional, "macro_size_multiplier", 1.0) or 1.0)
+            # keep key flags in sync with macro-added flags
+            all_red_flags = list(provisional.key_red_flags or all_red_flags)
+        except Exception:
+            macro_notes = []
+
+    # Compute gate
     from backend.app.domain.workflow.gate import evaluate_gate, build_gate_input
-    
+
     # Extract positioning data from sentiment and options_flow
     short_interest_pct = sentiment.short_interest_pct if sentiment else None
     institutional_ownership = sentiment.institutional_ownership if sentiment else None
     options_flow_bias = options_flow.get("bias") if options_flow else None
-    
+
     gate_input = build_gate_input(
         symbol="",
         avg_daily_volume_usd=tv_data.get("avg_daily_volume_usd_calc") if tv_data else None,
@@ -1823,7 +1899,7 @@ def synthesise(
     )
     gate_result = evaluate_gate(gate_input)
 
-    return AnalysisVerdict(
+    verdict = AnalysisVerdict(
         action=action,
         conviction=conviction,
         entry_zone_low=entry_low,
@@ -1845,7 +1921,9 @@ def synthesise(
         structural_stop_level=structural_stop_level,
         structural_target_levels=structural_target_levels,
         plan_rejection=plan_rejection,
+        macro_size_multiplier=macro_size_multiplier,
     )
+    return verdict
 
 
 def _generate_trade_plan(

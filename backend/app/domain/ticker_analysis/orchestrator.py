@@ -733,6 +733,22 @@ class TickerAnalysisService:
         except Exception:
             self.log.exception("options_flow_check_failed", symbol=symbol)
 
+        # Fetch macro regime once for P3-1 B (macro applied before gate inside synthesis)
+        macro_regime_dict: dict[str, Any] | None = None
+        try:
+            from backend.app.infrastructure.market.regime import get_market_regime_sync
+            _regime = get_market_regime_sync()
+            if _regime:
+                macro_regime_dict = {
+                    "vix": _regime.vix.value,
+                    "composite_score": _regime.composite_score,
+                    "risk_appetite_score": _regime.risk_appetite.score,
+                    "sector_breadth_pct": _regime.sector_breadth.value,
+                    "safe_haven_score": _regime.safe_haven.score,
+                }
+        except Exception:
+            self.log.exception("macro_regime_fetch_failed", symbol=symbol)
+
         # ── 3. Synthesise verdict (daily technical + weekly for MTF alignment) ──
         verdict: AnalysisVerdict = synthesis.synthesise(
             technical=tech_daily,
@@ -746,7 +762,53 @@ class TickerAnalysisService:
             technical_weekly=tech_weekly,
             options_flow=options_flow.to_dict() if options_flow else None,
             setup_family=request.setup_family,
+            macro_regime=macro_regime_dict,
         )
+        # P3-1 B fallback: early-return verdicts from synthesis skip the normal
+        # macro-before-gate path. Apply macro and compute gate here so they are
+        # still macro-aware and have a gate.
+        if macro_regime_dict and verdict.gate is None:
+            try:
+                from backend.app.domain.ticker_analysis.macro_overlay import get_macro_adjustment, apply_macro_adjustment
+                action_to_score = {"BUY": 0.8, "ACCUMULATE": 0.4, "WATCH": 0.1, "HOLD": -0.1, "REDUCE": -0.4, "AVOID": -0.8}
+                adj = get_macro_adjustment(
+                    vix=float(macro_regime_dict.get("vix", 20.0)),
+                    composite_score=float(macro_regime_dict.get("composite_score", 50.0)),
+                    risk_appetite_score=float(macro_regime_dict.get("risk_appetite_score", 50.0)),
+                    sector_breadth_pct=float(macro_regime_dict.get("sector_breadth_pct", 50.0)),
+                    safe_haven_score=float(macro_regime_dict.get("safe_haven_score", 50.0)),
+                    weighted_score=action_to_score.get(verdict.action, 0.0),
+                    verdict=verdict,
+                )
+                verdict = apply_macro_adjustment(verdict, adj)
+                from backend.app.domain.workflow.gate import build_gate_input, evaluate_gate
+                gate_input = build_gate_input(
+                    symbol=symbol,
+                    avg_daily_volume_usd=tv_data.get("avg_daily_volume_usd_calc") if tv_data else None,
+                    volume_ratio=tv_data.get("relative_volume_10d_calc") if tv_data else None,
+                    daily_trend=tech_daily.ma_alignment if tech_daily else None,
+                    weekly_trend=tech_weekly.ma_alignment if tech_weekly else None,
+                    price=price,
+                    entry_low=verdict.entry_zone_low,
+                    entry_high=verdict.entry_zone_high,
+                    stop_loss=verdict.stop_loss,
+                    targets=verdict.targets,
+                    risk_reward=verdict.risk_reward,
+                    conviction=verdict.conviction,
+                    catalyst_bias=tv_data.get("catalyst_bias_direction") if tv_data else None,
+                    sector=tv_data.get("sector", "") if tv_data else "",
+                    entry_type="initial",
+                    position_size_pct=verdict.position_size_pct,
+                    open_positions=[],
+                    max_stop_distance_pct=10.0,
+                    short_interest_pct=sent.short_interest_pct if sent else None,
+                    institutional_ownership=sent.institutional_ownership if sent else None,
+                    options_flow=options_flow.get("bias") if options_flow else None,
+                    setup_family=request.setup_family,
+                )
+                verdict = verdict.model_copy(update={"gate": evaluate_gate(gate_input)})
+            except Exception:
+                self.log.exception("early_return_macro_gate_failed", symbol=symbol)
 
         # ── 3b. Apply macro regime overlay + D-46 surface context ──
         # The existing macro overlay adjusts the verdict based on VIX/risk-appetite.
@@ -780,30 +842,7 @@ class TickerAnalysisService:
         except Exception:
             self.log.exception("macro_context_fetch_failed", symbol=symbol)
 
-        try:
-            from backend.app.infrastructure.market.regime import get_market_regime_sync
-            regime = get_market_regime_sync()
-            if regime:
-                from backend.app.domain.ticker_analysis.macro_overlay import get_macro_adjustment, apply_macro_adjustment
-                # Calculate weighted score from verdict action/conviction for macro overlay
-                action_to_score = {
-                    "BUY": 0.8, "ACCUMULATE": 0.4, "WATCH": 0.1,
-                    "HOLD": -0.1, "REDUCE": -0.4, "AVOID": -0.8
-                }
-                weighted_score = action_to_score.get(verdict.action, 0.0)
-                adjustment = macro_overlay.get_macro_adjustment(
-                    vix=regime.vix.value,
-                    composite_score=regime.composite_score,
-                    risk_appetite_score=regime.risk_appetite.score,
-                    sector_breadth_pct=regime.sector_breadth.value,
-                    safe_haven_score=regime.safe_haven.score,
-                    weighted_score=weighted_score,
-                    verdict=verdict,
-                )
-                verdict = macro_overlay.apply_macro_adjustment(verdict, adjustment)
-                log.info("macro_overlay_applied", symbol=symbol, adjustment=adjustment.notes)
-        except Exception:
-            self.log.exception("macro_overlay_failed", symbol=symbol)
+        # P3-1 B: macro adjustment is applied inside synthesis before gate.
 
         # ── 3c. Mentor narration (P2.1) — deterministic reasoning chain on
         # the FINAL verdict (post-macro), so what-kills-it matches the
