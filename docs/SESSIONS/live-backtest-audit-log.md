@@ -244,3 +244,34 @@ Append-only. Do not alter prior rows.
   - `gitnexus_detect_changes({scope:"all",repo:"conflu.ai"})` ran before commit: `changed_count=5`, `changed_files=2`, `affected_count=0`, `risk_level=low`; only documentation sections were touched and no execution flows were affected.
 
   - `sqn`/`ulcer_index` are `null` and rendered as `—`; `win_rate` is converted to percent for the UI; domain `metrics_json` keeps signed drawdown for reports.
+
+## Task: Phase 3 fix pass (decisions + implementation)
+
+- Date: 2026-12-17 (local)
+- Scope: implement approved P3-1..P3-8 fixes after decision pass; add tests; no commit yet at time of test run.
+- Decisions locked:
+  - P3-1: B (move macro before gate; one gate on final post-macro geometry).
+  - P3-2: A+D (anchor macro to planned fill `entry_basis` when present, else `entry_low` for longs / inverse for shorts; recompute RR from post-macro geometry).
+  - P3-3: A/D (compound risk-based workflow size with macro multiplier; macro may change $ risk budget).
+  - P3-4: D-lite (never manufacture fixed 2% stop; structural anchor first; missing anchor allows existing below-entry ATR/risk stop only as explicit non-structural/volatility stop with warning/conditional; broken geometry => WATCH/reject).
+  - P3-5: A1 (`Ranging` regime label for composite 45-55, `Neutral` 55-65; map `Ranging -> ranging`).
+  - P3-6: C1+R1 (choppy top-3 = 1 momentum + 1 pullback/MR + 1 defensive; global cap 12; dedupe by best candidate `conviction desc, regime_match desc, dollar_volume desc`).
+  - P3-7: C + central helpers (preserve full precision in calcs; round only at boundaries via helpers).
+  - P3-8: D (A+B) (reject family rows missing T1 at write/enforce time; explicit runtime invariant-violation skip in sync-exits).
+- Code changes:
+  - `backend/app/domain/ticker_analysis/models.py`: added `AnalysisVerdict.macro_size_multiplier`.
+  - `backend/app/domain/ticker_analysis/macro_overlay.py`: planned-fill anchor (P3-2), macro multiplier + RR recompute (P3-3/P3-2), skip multiplier 0; fixed target R-multiple preservation bug found by tests.
+  - `backend/app/domain/ticker_analysis/synthesis.py`: macro applied before gate (P3-1 B); D-lite stop rule replaces manufactured 2% fallback (P3-4).
+  - `backend/app/domain/ticker_analysis/orchestrator.py`: passes `macro_regime` into synthesis; removed post-synthesis macro apply; fallback applies macro+gate for early-return verdicts with `gate is None`.
+  - `backend/app/api/routers/workflow.py`: risk-based size multiplied by macro multiplier (fit+final, clamped) (P3-3); reject family missing T1 (P3-8 B); explicit missing-target invariant skip in sync-exits (P3-8 A); boundary rounding via helpers (P3-7).
+  - `backend/app/domain/workflow/pending.py`: consistent rounding for filled shares/entry and same-session stop exit (P3-7).
+  - `backend/app/domain/workflow/rounding.py`: new central rounding helpers (P3-7).
+  - `backend/app/infrastructure/market/regime.py`: A1 `Ranging` label (45-55).
+  - `backend/app/infrastructure/professional/morning_brief.py`: map `Ranging -> ranging`; best-candidate dedupe + global cap 12 (P3-5/P3-6).
+  - `config/regime_screens.yaml`: choppy menu rebalanced (P3-6 C1).
+- Tests:
+  - Added `backend/tests/test_phase3_live_trade_fixes.py` (18 tests): macro-before-gate capture, macro anchor/RR/multiplier, D-lite geometry cases, ranging band, rounding helpers, pending fill/stop, workflow macro-sizing + family-missing-T1 reject, sync-exits invariant skip, regime selector mapping, MorningBrief e2e dedupe/cap.
+  - Verification: `pytest backend/tests/test_phase3_live_trade_fixes.py -q` => 18 passed; combined `phase3 + phase1 + phase2` => 36 passed.
+- Notes:
+  - No full backend suite run (known pre-existing unrelated failures in `test_insider_cluster.py`).
+  - No live server/DB mutation; DB P3-8 evidence remains 0 rows.

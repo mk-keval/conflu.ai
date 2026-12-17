@@ -934,3 +934,18 @@ return [
 - Did not run a live enforce/sync-exits cycle, tests, backtests, servers, or downloads.
 - Did not propose or apply fixes. Any source change should be a separate, approved task.
 
+
+### Phase 3 fix pass status (2026-12-17)
+
+Phase 3 source fixes were implemented after the read-only audit, following the locked decisions recorded in `docs/SESSIONS/live-backtest-audit-log.md`.
+
+- P3-1 (HIGH, gate stale after macro): **fixed (B)**. Macro is applied inside `synthesis.synthesise()` before gate construction (`backend/app/domain/ticker_analysis/synthesis.py`); orchestrator passes `macro_regime` and only applies macro+gate fallback for early-return verdicts with no gate (`backend/app/domain/ticker_analysis/orchestrator.py`).
+- P3-2 (HIGH, macro anchored to `entry_zone_high`): **fixed (A+D)**. Macro uses `entry_basis` when present else planned-fill anchor (`entry_low` for longs, inverse for shorts) and recomputes RR from post-macro geometry (`backend/app/domain/ticker_analysis/macro_overlay.py`).
+- P3-3 (HIGH, macro size multiplier ignored): **fixed (A/D)**. `AnalysisVerdict.macro_size_multiplier` added; workflow applies multiplier to risk-based size for fit+final, clamped (`backend/app/domain/ticker_analysis/models.py`, `backend/app/api/routers/workflow.py`).
+- P3-4 (HIGH, manufactured 2% stop): **fixed (D-lite)**. No fixed 2% fallback. Missing structural anchor + invalid stop => WATCH/reject; missing anchor + valid below-entry ATR/risk stop => kept with explicit non-structural/volatility warning (`backend/app/domain/ticker_analysis/synthesis.py`).
+- P3-5 (MEDIUM, ranging dead): **fixed (A1)**. Regime model emits `Ranging` for composite 45-55 (`backend/app/infrastructure/market/regime.py`); morning brief maps `Ranging -> ranging` (`backend/app/infrastructure/professional/morning_brief.py`).
+- P3-6 (MEDIUM, choppy rank/cap): **fixed (C1+R1)**. Choppy menu rebalanced and brief dedupes by best candidate with global cap 12 (`config/regime_screens.yaml`, `backend/app/infrastructure/professional/morning_brief.py`).
+- P3-7 (LOW, rounding drift): **partially fixed (C+helpers)**. Central rounding helpers added and applied at key workflow/pending boundaries (`backend/app/domain/workflow/rounding.py`, `backend/app/api/routers/workflow.py`, `backend/app/domain/workflow/pending.py`).
+- P3-8 (UNCLEAR/latent): **fixed defensively (D)**. Family rows missing T1 rejected at enforce/build time and sync-exits returns explicit invariant-violation skip; live DB still had 0 such rows at audit time (`backend/app/api/routers/workflow.py`).
+
+Verification: `backend/tests/test_phase3_live_trade_fixes.py` (18 passed) + phase1/phase2 regression tests (36 passed combined).
