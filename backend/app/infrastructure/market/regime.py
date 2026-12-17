@@ -353,8 +353,10 @@ def _composite_to_label(score: float) -> tuple[str, str]:
         return "Exuberance", "#22c55e"  # green-500
     if score >= 65:
         return "Risk-On", "#4ade80"     # green-400
-    if score >= 50:
+    if score >= 55:
         return "Neutral", "#facc15"     # yellow-400
+    if score >= 45:
+        return "Ranging", "#a3e635"     # lime-400 (sideways / range-bound)
     if score >= 35:
         return "Cautious", "#fb923c"    # orange-400
     if score >= 20:

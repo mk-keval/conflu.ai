@@ -60,6 +60,7 @@ _REGIME_LABEL_MAP: dict[str, str] = {
     "Exuberance": "strong_trend",
     "Risk-On": "strong_trend",
     "Neutral": "neutral",
+    "Ranging": "ranging",
     "Cautious": "choppy",
     "Risk-Off": "high_vol",
     "Crisis": "high_vol",
@@ -229,18 +230,45 @@ class MorningBriefService:
             except Exception:
                 log.exception("sector_screen_failed", etf=weekly_leader_etf)
 
-        # 7. Deduplicate tickers across sections so each section shows unique picks
-        seen_symbols: set[str] = set()
+        # 7. Deduplicate/rank tickers across sections (P3-6 R1)
+        # Keep best instance per symbol; global cap 12 by ranking.
+        def _rank_key(t: TickerBrief, section: ScreenSection) -> tuple[float, float, float]:
+            conviction = float(getattr(t, "conviction", 0) or 0)
+            regime_match = float(getattr(section, "regime_match_score", 0) or 0)
+            dollar_vol = float(getattr(t, "avg_dollar_volume", 0) or getattr(t, "dollar_volume", 0) or 0)
+            return (conviction, regime_match, dollar_vol)
+
+        best_by_symbol: dict[str, tuple[tuple[float, float, float], TickerBrief, str]] = {}
+        for section in screen_sections:
+            for t in section.tickers:
+                k = _rank_key(t, section)
+                prev = best_by_symbol.get(t.symbol)
+                if prev is None or k > prev[0]:
+                    best_by_symbol[t.symbol] = (k, t, section.screen_name)
+
+        global_ranked = sorted(best_by_symbol.values(), key=lambda x: x[0], reverse=True)
+        allowed_symbols = {t.symbol for _, t, _ in global_ranked[:12]}
+
         for section in screen_sections:
             unique_tickers: list[TickerBrief] = []
+            seen_local: set[str] = set()
             for t in section.tickers:
-                if t.symbol not in seen_symbols:
-                    seen_symbols.add(t.symbol)
-                    unique_tickers.append(t)
+                if t.symbol in seen_local or t.symbol not in allowed_symbols:
+                    continue
+                # keep only the winning instance
+                if best_by_symbol.get(t.symbol, (None, None, None))[1] is not t:
+                    # replace with winning instance if this section owned the symbol
+                    winner = best_by_symbol[t.symbol][1]
+                    if best_by_symbol[t.symbol][2] == section.screen_name:
+                        t = winner
+                    else:
+                        continue
+                seen_local.add(t.symbol)
+                unique_tickers.append(t)
             section.tickers = unique_tickers[:9]
 
-        # 8. Pre-market quotes for top 9 tickers
-        all_ticker_symbols = list(seen_symbols)
+        # 8. Pre-market quotes for top symbols (global cap)
+        all_ticker_symbols = [t.symbol for _, t, _ in global_ranked[:12]]
         premarket_symbols = all_ticker_symbols[:9]
         premarket_data = await _fetch_premarket_quotes(premarket_symbols)
         for section in screen_sections:

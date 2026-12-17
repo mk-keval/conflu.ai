@@ -42,11 +42,12 @@ regimes:
     - { role: defensive, name: statistical-mean-reversion, weight: 65 }  # 74.2% WR
 
   choppy:
+    # C1: 1 momentum + 1 pullback/MR + 1 defensive in top 3 (avoid all-trend chop)
     - { name: bull-flag-continuation, weight: 85 }
     - { name: trend-pullback-v2, weight: 80 }
-    - { name: volume-trend-accumulation, weight: 75 }
+    - { role: defensive, name: statistical-mean-reversion, weight: 78 }
+    - { name: volume-trend-accumulation, weight: 70 }
     - { role: defensive, name: low-vol-setup, weight: 65 }  # 55.1% WR
-    - { role: defensive, name: statistical-mean-reversion, weight: 60 }
 
   ranging:
     - { name: statistical-mean-reversion, weight: 85 }  # 74.2% WR
