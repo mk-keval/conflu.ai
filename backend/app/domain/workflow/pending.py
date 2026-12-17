@@ -251,11 +251,13 @@ def planned_shares(order: Mapping[str, Any], fill_price: float) -> float | None:
     notional_shares = size_pct / 100.0 * account / fill_price
     planned_risk = size_pct / 100.0 * account * (planned_entry - stop) / planned_entry
     risk_shares = planned_risk / (fill_price - stop)
-    return round(min(notional_shares, risk_shares), 2)
+    from backend.app.domain.workflow.rounding import round_shares
+    return round_shares(min(notional_shares, risk_shares))
 
 
 def build_filled_row(order: Mapping[str, Any], decision: FillDecision) -> dict[str, Any]:
     """Turn a filled order into a journal entry row (actual fill date/price)."""
+    from backend.app.domain.workflow.rounding import round_price, round_shares
     if decision.status != FILLED or not decision.fill_date or not decision.fill_price:
         raise ValueError("build_filled_row requires a filled decision")
 
@@ -289,7 +291,7 @@ def build_filled_row(order: Mapping[str, Any], decision: FillDecision) -> dict[s
         "sector": order.get("sector"),
         "action": order.get("action"),
         "entry_type": "initial",
-        "entry_price": round(fill, 4),
+        "entry_price": round_price(fill),
         "stop_loss": order.get("stop_loss"),
         "target_1": order.get("target_1"),
         "target_2": order.get("target_2"),
@@ -301,7 +303,7 @@ def build_filled_row(order: Mapping[str, Any], decision: FillDecision) -> dict[s
         "atr_at_entry": order.get("atr_at_entry"),
         "position_size_pct": order.get("position_size_pct"),
         "account_value": order.get("account_value"),
-        "shares": planned_shares(order, fill),
+        "shares": round_shares(planned_shares(order, fill)),
         "confluence_count": order.get("confluence_count"),
         "signal_at_entry": order.get("signal_at_entry"),
         "gate_verdict": order.get("gate_verdict"),
@@ -332,22 +334,23 @@ def same_bar_stop(order: Mapping[str, Any], decision: FillDecision) -> bool:
 
 def stop_exit(order: Mapping[str, Any], decision: FillDecision) -> dict[str, Any]:
     """Exit columns for a same-session stop-out (conservative intrabar order)."""
+    from backend.app.domain.workflow.rounding import round_price, round_ratio, round_shares
     fill = float(decision.fill_price or 0)
     stop = float(order.get("stop_loss") or 0)
     shares = planned_shares(order, fill)
-    realized_r = round((stop - fill) / (fill - stop), 2) if fill > stop else None
+    realized_r = round_ratio((stop - fill) / (fill - stop)) if fill > stop else None
     money = pnl_mod.dollar_pnl(fill, stop, shares) or {}
     leg = {
         "date": decision.fill_date,
-        "price": round(stop, 4),
-        "shares": None if shares is None else round(shares, 4),
+        "price": round_price(stop),
+        "shares": round_shares(shares),
         "size_pct": 100.0,
         "reason": EXIT_STOP,
         "r": realized_r,
     }
     return {
         "date_closed": decision.fill_date,
-        "exit_price": round(stop, 2),
+        "exit_price": round_price(stop),
         "exit_reason": EXIT_STOP,
         "realized_r": realized_r,
         "pnl_usd": money.get("pnl_usd"),

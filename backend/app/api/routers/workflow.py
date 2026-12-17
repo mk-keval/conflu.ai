@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 from typing import Any, Literal
 
 from fastapi import APIRouter, Body, HTTPException, Query
@@ -946,8 +947,21 @@ async def _build_row(
     # is never understated.
     entry = v.get("entry_zone_low") or v.get("entry_zone_high") or 0
     stop = v.get("stop_loss") or 0
+    macro_mult = v.get("macro_size_multiplier", 1.0)
     try:
-        size_for_fit = sizing_mod.compute_position_size_pct(entry, stop, None)
+        macro_mult = float(macro_mult)
+    except (TypeError, ValueError):
+        macro_mult = 1.0
+    if not math.isfinite(macro_mult) or macro_mult <= 0:
+        macro_mult = 1.0
+    macro_mult = max(0.2, min(macro_mult, 1.5))
+
+    def _apply_macro_size(size_pct: float) -> float:
+        sized = size_pct * macro_mult
+        return round(max(sizing_mod.MIN_SIZE_PCT, min(sized, sizing_mod.MAX_POSITION_SIZE_PCT)), 2)
+
+    try:
+        size_for_fit = _apply_macro_size(sizing_mod.compute_position_size_pct(entry, stop, None))
     except ValueError:
         size_for_fit = 0.0
     steps, overall = _reevaluate_portfolio_fit(
@@ -958,7 +972,7 @@ async def _build_row(
 
     # Compute final size
     try:
-        size = sizing_mod.compute_position_size_pct(entry, stop, overall)
+        size = _apply_macro_size(sizing_mod.compute_position_size_pct(entry, stop, overall))
     except ValueError as e:
         return None, _rejection(
             "sizing", f"Sizing rejected: {e}", f"entry={entry} stop={stop}",
@@ -972,10 +986,17 @@ async def _build_row(
         )
 
     # Accepted row
+    from backend.app.domain.workflow.rounding import round_money, round_price, round_shares
     targets = v.get("targets") or []
-    t1 = round(targets[0], 2) if len(targets) >= 1 else ""
-    t2 = round(targets[1], 2) if len(targets) >= 2 else ""
-    t3 = round(targets[2], 2) if len(targets) >= 3 else ""
+    if setup_family and not any(isinstance(t, (int, float)) and t > 0 for t in targets):
+        return None, _rejection(
+            "plan",
+            f"Family row requires at least T1 target ({setup_family})",
+            "missing target_1 for family plan",
+        )
+    t1 = round_price(targets[0]) if len(targets) >= 1 else ""
+    t2 = round_price(targets[1]) if len(targets) >= 2 else ""
+    t3 = round_price(targets[2]) if len(targets) >= 3 else ""
     entry_low = v.get("entry_zone_low")
     entry_high = v.get("entry_zone_high")
     # D-74 provenance: the gate's reported R:R is stored separately from the
@@ -986,7 +1007,7 @@ async def _build_row(
     ) or {}
 
     account_value = journal_mod.available_capital()
-    shares = round((size / 100.0 * account_value) / entry, 2) if entry else ""
+    shares = round_shares((size / 100.0 * account_value) / entry) if entry else ""
 
     confluence_raw = brief_section.get("confluence_score", 0) or 0
     confluence_norm = round(confluence_raw / 20) if confluence_raw else 0
@@ -1021,8 +1042,8 @@ async def _build_row(
         "stretch_rr": metrics.get("stretch_rr"),
         "setup_family": setup_family,
         "atr_at_entry": tp.get("atr_at_entry"),
-        "position_size_pct": size,
-        "account_value": round(account_value, 2),
+        "position_size_pct": round(float(size), 4),
+        "account_value": round_money(account_value),
         "shares": shares,
         "confluence_count": confluence_norm,
         "signal_at_entry": signal[:200],
@@ -1170,6 +1191,14 @@ async def _execute_sync_exits(
 
         updates: dict[str, Any]
         if family is not None:
+            # P3-8: family rows must have at least T1; fail loud if invariant is violated.
+            if not any(t is not None and t > 0 for t in targets):
+                skipped += 1
+                items.append(SyncExitsResponseItem(
+                    symbol=symbol, setup_family=family,
+                    skipped=True, skip_reason="family row missing targets (invariant violation)",
+                ))
+                continue
             # Bundle A (D-77): family tranches, breakeven, ATR trail and the
             # family time stop. NULL-family (v0.1) rows never reach this path.
             sim = exit_policy_mod.simulate_exit(
