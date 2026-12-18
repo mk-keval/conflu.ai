@@ -1858,8 +1858,12 @@ def synthesise(
             dealbreakers = list(provisional.dealbreakers or [])
             macro_notes = list(adjustment.notes or [])
             macro_size_multiplier = float(getattr(provisional, "macro_size_multiplier", 1.0) or 1.0)
-            # keep key flags in sync with macro-added flags
+            # keep key flags and plan provenance in sync with macro changes
             all_red_flags = list(provisional.key_red_flags or all_red_flags)
+            entry_basis = provisional.entry_basis
+            structural_stop_level = provisional.structural_stop_level
+            structural_target_levels = list(provisional.structural_target_levels or [])
+            plan_rejection = provisional.plan_rejection
         except Exception:
             macro_notes = []
 
@@ -1870,6 +1874,14 @@ def synthesise(
     short_interest_pct = sentiment.short_interest_pct if sentiment else None
     institutional_ownership = sentiment.institutional_ownership if sentiment else None
     options_flow_bias = options_flow.get("bias") if options_flow else None
+
+    # D-90: the half-size D1 tier requires the ladder to come from the verdict's
+    # structural target provenance, not a manufactured or heuristic T2.
+    structural_targets_for_gate = bool(
+        structural_target_levels
+        and len(targets) >= 2
+        and all(t in structural_target_levels for t in targets[:2])
+    )
 
     gate_input = build_gate_input(
         symbol="",
@@ -1894,6 +1906,7 @@ def synthesise(
         institutional_ownership=institutional_ownership,
         options_flow=options_flow_bias,
         setup_family=setup_family,
+        structural_targets=structural_targets_for_gate,
     )
     gate_result = evaluate_gate(gate_input)
 

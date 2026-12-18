@@ -279,6 +279,8 @@ def apply_macro_adjustment(verdict: AnalysisVerdict, adjustment: MacroAdjustment
             else:
                 new_targets.append(round(entry_anchor - new_target_dist, 2))
         verdict.targets = new_targets
+        if verdict.structural_target_levels:
+            verdict.structural_target_levels = list(new_targets)
 
     # Recompute displayed R:R from post-macro geometry (planned-fill basis).
     if verdict.stop_loss is not None and entry_anchor is not None and verdict.targets:

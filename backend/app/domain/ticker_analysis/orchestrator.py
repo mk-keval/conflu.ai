@@ -449,6 +449,11 @@ def _attach_fallback_gate(
 
     try:
         from backend.app.domain.workflow.gate import build_gate_input, evaluate_gate
+        structural_targets_for_gate = bool(
+            verdict.structural_target_levels
+            and len(verdict.targets) >= 2
+            and all(t in verdict.structural_target_levels for t in verdict.targets[:2])
+        )
         gate_input = build_gate_input(
             symbol=symbol,
             avg_daily_volume_usd=tv_data.get("avg_daily_volume_usd_calc") if tv_data else None,
@@ -472,6 +477,7 @@ def _attach_fallback_gate(
             institutional_ownership=sent.institutional_ownership if sent else None,
             options_flow=options_flow.get("bias") if options_flow else None,
             setup_family=setup_family,
+            structural_targets=structural_targets_for_gate,
         )
         return verdict.model_copy(update={"gate": evaluate_gate(gate_input)})
     except Exception:

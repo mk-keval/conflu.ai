@@ -241,6 +241,44 @@ def test_d1_tier_requires_r1_ge_1_0() -> None:
     assert "< 1.0" in step.note
 
 
+@pytest.mark.parametrize(
+    ("targets", "structural_targets", "expected_conditional"),
+    [
+        ([101.8, 104.4], True, True),   # r1=0.90, structural T2=2.20R
+        ([101.8, 104.4], False, False), # same geometry, no structural provenance
+        ([101.5, 104.4], True, False),  # r1=0.75 < 0.8 floor
+        ([101.8, 103.8], True, False),  # T2=1.90R < 2.0 floor
+    ],
+)
+def test_d1_half_size_requires_structural_2r_second_target(
+    targets: list[float], structural_targets: bool, expected_conditional: bool,
+) -> None:
+    """D-90: r1 in [0.8,1.0) is half-size only with a structural 2R+ T2."""
+    inp = gate_module.build_gate_input(
+        entry_low=100.0,
+        stop_loss=98.0,
+        targets=targets,
+        risk_reward=2.2,
+        structural_targets=structural_targets,
+    )
+    step = gate_module.evaluate_risk_reward(inp)
+    assert step.passed is False
+    assert step.conditional is expected_conditional
+    assert "r1=" in step.note
+    if expected_conditional:
+        assert "D1 half-size" in step.note
+        assert "r1=0.90" in step.note
+        assert "T2=2.20R" in step.note
+        assert "half-size CONDITIONAL" in step.note
+    else:
+        assert "D1 tier not met" in step.note
+
+
+def test_build_gate_input_passes_structural_targets() -> None:
+    inp = gate_module.build_gate_input(structural_targets=True)
+    assert inp.structural_targets is True
+
+
 def test_d1_tier_conditional_at_rr_2_0() -> None:
     """D1 tier: CONDITIONAL at R/R >= 2.0 with r1 >= 1.0."""
     # R/R=2.0, risk=3, target1=103 → r1=1.0 exactly

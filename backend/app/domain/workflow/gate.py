@@ -40,6 +40,10 @@ LIQUIDITY_MIN_AVG_DAILY_USD = 10_000_000   # $10M swing-liquidity floor
 MAX_STOP_DISTANCE_PCT = 10.0               # 5b ceiling on entry-to-stop distance (D-8, v1)
 RISK_REWARD_PASS = 2.5                     # 5d floor — reference only, NOT enforced yet (1H)
 RISK_REWARD_CONDITIONAL = 2.0
+# D-90: legacy v0.1 D1 half-size tier. r1 >= 1.0 stays unchanged; a slightly
+# short first target is accepted only with a structural 2R+ second target.
+D1_HALF_SIZE_MIN_R1 = 0.8
+D1_HALF_SIZE_MIN_T2_R = 2.0
 CONVICTION_HIGH = 7
 CONVICTION_LOW = 4
 
@@ -97,6 +101,8 @@ class GateInput:
     # Bundle A (D-77): when set, step 5d uses the family's T1 floors and 5c
     # measures T1 from the planned fill. None keeps the legacy v0.1 gate.
     setup_family: str | None = None
+    # D-90: only structural target ladders may use the half-size D1 tier.
+    structural_targets: bool = False
 
 
 def _format_pct(value: float) -> str:
@@ -409,12 +415,38 @@ def evaluate_risk_reward(input: GateInput) -> GateStepResult:
                             )
                         )
                     else:
-                        sub.append(
-                            GateStepResult(
-                                name="Risk/Reward", passed=False, conditional=False,
-                                note=f"R/R {rr_to_check:.2f} >= {RISK_REWARD_CONDITIONAL:.2f} but r1={r1:.2f} < 1.0 (first target < 1R) — D1 tier not met",
-                            )
+                        t2_r = None
+                        if len(input.targets) >= 2:
+                            t2_r = (input.targets[1] - entry) / risk
+                        half_size_ok = (
+                            r1 >= D1_HALF_SIZE_MIN_R1
+                            and t2_r is not None
+                            and t2_r >= D1_HALF_SIZE_MIN_T2_R
+                            and input.structural_targets
                         )
+                        if half_size_ok:
+                            sub.append(
+                                GateStepResult(
+                                    name="Risk/Reward", passed=False, conditional=True,
+                                    note=(
+                                        f"D1 half-size: R/R {rr_to_check:.2f} >= {RISK_REWARD_CONDITIONAL:.2f} "
+                                        f"with r1={r1:.2f} in [{D1_HALF_SIZE_MIN_R1:.1f},1.0) and structural "
+                                        f"T2={t2_r:.2f}R >= {D1_HALF_SIZE_MIN_T2_R:.1f}R — half-size CONDITIONAL"
+                                    ),
+                                )
+                            )
+                        else:
+                            t2_display = f"{t2_r:.2f}R" if t2_r is not None else "missing"
+                            sub.append(
+                                GateStepResult(
+                                    name="Risk/Reward", passed=False, conditional=False,
+                                    note=(
+                                        f"R/R {rr_to_check:.2f} >= {RISK_REWARD_CONDITIONAL:.2f} but r1={r1:.2f} < 1.0 "
+                                        f"(first target < 1R); half-size needs r1 >= {D1_HALF_SIZE_MIN_R1:.1f}, "
+                                        f"structural T2 >= {D1_HALF_SIZE_MIN_T2_R:.1f}R (got {t2_display}) — D1 tier not met"
+                                    ),
+                                )
+                            )
                 else:
                     sub.append(
                         GateStepResult(
@@ -611,6 +643,7 @@ def build_gate_input(
     institutional_ownership: float | None = None,
     options_flow: str | None = None,
     setup_family: str | None = None,
+    structural_targets: bool = False,
 ) -> GateInput:
     """Adapter from verdict/tv_data pieces to GateInput (plan Sec.1B).
 
@@ -642,4 +675,5 @@ def build_gate_input(
         institutional_ownership=institutional_ownership,
         options_flow=options_flow,
         setup_family=setup_family,
+        structural_targets=structural_targets,
     )
