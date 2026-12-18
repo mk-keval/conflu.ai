@@ -27,6 +27,7 @@ Pure functions only; the service layer owns DB writes.
 from __future__ import annotations
 
 import json
+from math import isfinite
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -64,7 +65,56 @@ def _number(value: Any) -> float | None:
         number = float(value)
     except (TypeError, ValueError):
         return None
-    return number if number > 0 else None
+    return number if number > 0 and isfinite(number) else None
+
+
+def planned_entry(order: Mapping[str, Any]) -> float | None:
+    """Entry price the order was sized and gated against."""
+    for key in ("limit_price", "entry_low", "entry_price"):
+        value = _number(order.get(key))
+        if value is not None:
+            return value
+    return None
+
+
+def fill_geometry_error(order: Mapping[str, Any], fill: float) -> str | None:
+    """Reject a fill whose actual price invalidates the stored long plan."""
+    stop = _number(order.get("stop_loss"))
+    if stop is None:
+        return "missing/invalid stop"
+    if fill <= stop:
+        return f"fill ${fill:.2f} is at/below the ${stop:.2f} stop"
+    first_target = _number(order.get("target_1"))
+    if first_target is not None and fill >= first_target:
+        return (
+            f"fill ${fill:.2f} is at/above T1 ${first_target:.2f}; "
+            "stale entry zone"
+        )
+    return None
+
+
+def revalidate_fill(
+    order: Mapping[str, Any],
+    decision: FillDecision,
+) -> dict[str, Any]:
+    """Audit metrics for the actual T+1 fill against the planned entry."""
+    fill = float(decision.fill_price or 0)
+    stop = _number(order.get("stop_loss"))
+    planned = planned_entry(order) or fill
+    gap_pct = ((fill - planned) / planned * 100.0) if planned > 0 else None
+    targets = [
+        level for level in (
+            order.get("target_1"), order.get("target_2"), order.get("target_3"),
+        ) if level not in (None, "")
+    ]
+    actual_metrics = pnl_mod.plan_metrics(fill, fill, stop, targets, basis="planned_fill") or {}
+    return {
+        "planned_entry": round(planned, 4),
+        "fill_price": round(fill, 4),
+        "fill_gap_pct": round(gap_pct, 4) if gap_pct is not None else None,
+        "actual_plan_rr": actual_metrics.get("plan_rr"),
+        "actual_target_1_r": actual_metrics.get("target_1_r"),
+    }
 
 
 def normalize_bars(raw: Any) -> list[dict[str, Any]]:
@@ -186,6 +236,9 @@ def evaluate_order(
                     CANCELLED,
                     reason=f"opened at ${open_:.2f} above the ${zone_high:.2f} entry-zone cap (no chase)",
                 )
+            error = fill_geometry_error(order, open_)
+            if error:
+                return FillDecision(CANCELLED, reason=f"fill revalidation failed: {error}")
             return FillDecision(
                 FILLED, fill_date=bar["date"], fill_price=open_,
                 reason="market-on-open fill inside the entry zone",
@@ -194,12 +247,18 @@ def evaluate_order(
 
         assert limit is not None
         if open_ <= limit:
+            error = fill_geometry_error(order, open_)
+            if error:
+                return FillDecision(CANCELLED, reason=f"fill revalidation failed: {error}")
             return FillDecision(
                 FILLED, fill_date=bar["date"], fill_price=open_,
                 reason=f"opened at ${open_:.2f} at/below the ${limit:.2f} limit",
                 bar=bar,
             )
         if low <= limit:
+            error = fill_geometry_error(order, limit)
+            if error:
+                return FillDecision(CANCELLED, reason=f"fill revalidation failed: {error}")
             return FillDecision(
                 FILLED, fill_date=bar["date"], fill_price=limit,
                 reason=f"limit ${limit:.2f} touched",
@@ -267,9 +326,6 @@ def build_filled_row(order: Mapping[str, Any], decision: FillDecision) -> dict[s
     label = f"limit ${limit:.2f} " if order_type == ORDER_LIMIT and limit else "MOO "
     order_note = f"Pending {label}filled {decision.fill_date} at ${fill:.2f} (T+1)"
 
-    notes = str(order.get("notes") or "").strip()
-    notes = f"{notes} | {order_note}" if notes else order_note
-
     targets = [
         level for level in (
             order.get("target_1"), order.get("target_2"), order.get("target_3"),
@@ -284,6 +340,25 @@ def build_filled_row(order: Mapping[str, Any], decision: FillDecision) -> dict[s
         order.get("stop_loss"), targets,
         basis="planned_fill" if family else "midpoint",
     ) or {}
+
+    # Revalidation is an audit of the actual T+1 fill against the plan the
+    # order was sized and gated on. Both R figures are now available.
+    revalidation = revalidate_fill(order, decision)
+    revalidation_note = (
+        "Entry revalidated: planned {planned:.2f} -> fill {fill:.2f} ({gap:+.2f}%), "
+        "actual T1 R={t1_r}, plan T1 R={plan_t1_r}"
+    ).format(
+        planned=float(revalidation["planned_entry"]),
+        fill=float(revalidation["fill_price"]),
+        gap=float(revalidation["fill_gap_pct"] or 0.0),
+        t1_r=revalidation["actual_target_1_r"],
+        plan_t1_r=metrics.get("target_1_r"),
+    )
+    notes = str(order.get("notes") or "").strip()
+    notes = (
+        f"{notes} | {order_note} | {revalidation_note}"
+        if notes else f"{order_note} | {revalidation_note}"
+    )
 
     return {
         "date_entered": decision.fill_date,
@@ -370,5 +445,6 @@ __all__ = [
     "DEFAULT_EXPIRY_SESSIONS",
     "FillDecision",
     "normalize_bars", "eligible_sessions", "evaluate_order",
+    "planned_entry", "fill_geometry_error", "revalidate_fill",
     "planned_shares", "build_filled_row", "same_bar_stop", "stop_exit",
 ]

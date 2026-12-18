@@ -441,6 +441,72 @@ async def get_runs(
 # ── Helper functions (ported from paper_trade_from_brief.py) ──
 
 _OVERALL_LITERALS = ("PASS", "FAIL", "CONDITIONAL")
+_ACTIONABLE_LONG_ACTIONS = ("BUY", "ACCUMULATE", "STRONG BUY")
+
+
+def _normalize_action(raw: object) -> str:
+    return str(raw or "").strip().upper()
+
+
+def _is_actionable_long(raw: object) -> bool:
+    return _normalize_action(raw) in _ACTIONABLE_LONG_ACTIONS
+
+
+def _finite_number(value: object) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _long_geometry_error(
+    entry: float | None,
+    stop: float | None,
+    targets: list[object] | None,
+) -> str | None:
+    """Final long-plan invariant: stop < entry < every target."""
+    if entry is None or entry <= 0:
+        return "Long plan invariant failed: entry must be finite and positive"
+    if stop is None or stop <= 0:
+        return "Long plan invariant failed: stop must be finite and positive"
+    if stop >= entry:
+        return (
+            f"Long plan invariant failed: stop {stop:.4f} must be below entry {entry:.4f}"
+        )
+    for raw_target in targets or []:
+        if raw_target is None or raw_target == "":
+            continue
+        target = _finite_number(raw_target)
+        if target is None:
+            return "Long plan invariant failed: target must be finite and positive"
+        if target <= entry:
+            return (
+                f"Long plan invariant failed: target {target:.4f} must be above entry {entry:.4f}"
+            )
+    return None
+
+
+def _entry_anchors(verdict: dict[str, Any]) -> tuple[list[float], str | None]:
+    """Every present long entry anchor; rejects a present-but-invalid level.
+
+    Macro (P3-2) anchors stops and targets to ``entry_basis`` while the gate and
+    sizing use the zone low. Both must satisfy the invariant, so neither a
+    malformed legacy verdict nor a post-macro gap can reach an order.
+    """
+    anchors: list[float] = []
+    for key in ("entry_zone_low", "entry_basis", "entry_zone_high"):
+        raw = verdict.get(key)
+        if raw is None or raw == "":
+            continue
+        number = _finite_number(raw)
+        if number is None or number <= 0:
+            return [], f"Long plan invariant failed: {key} must be finite and positive"
+        if number not in anchors:
+            anchors.append(number)
+    if not anchors:
+        return [], "Long plan invariant failed: entry must be finite and positive"
+    return anchors, None
 
 
 def _normalize_overall(raw: object) -> Literal["PASS", "FAIL", "CONDITIONAL"]:
@@ -672,6 +738,7 @@ async def _execute_enforce(
     accepted_items = []
     rejected_items = []
     pending_items: list[PendingOrderItem] = []
+    skipped_non_actionable: list[str] = []
     already_queued = 0
 
     def _order_rejection(sym: str, brief_t: dict, trade_row: dict, reason: str) -> dict:
@@ -723,6 +790,12 @@ async def _execute_enforce(
                 timeout=45.0,
             )
             verdict = v_resp.model_dump(mode="json")
+
+            # Non-entry verdicts must never enter gate sizing, order creation,
+            # or the rejection log. They are analysis outcomes, not trade fails.
+            if not _is_actionable_long((verdict.get("verdict") or {}).get("action")):
+                skipped_non_actionable.append(sym)
+                continue
 
             # Build row with gate enforcement
             trade_row, rejection = await _build_row(
@@ -831,6 +904,8 @@ async def _execute_enforce(
         message += f", {len(fills)} filled from T+1"
     if closed_orders:
         message += f", {len(closed_orders)} order(s) closed without a fill"
+    if skipped_non_actionable:
+        message += f", {len(skipped_non_actionable)} non-actionable verdict(s) skipped"
     message += f", {len(rejections)} rejected"
 
     # Earlier same-day orders that were not re-accepted are kept: a re-run
@@ -854,7 +929,8 @@ async def _execute_enforce(
         journal_mod.record_run(
             "enforce", apply=True,
             accepted=len(pending_items), rejected=len(rejections),
-            updated=len(fills), skipped=kept + len(closed_orders),
+            updated=len(fills),
+            skipped=kept + len(closed_orders) + len(skipped_non_actionable),
             status=(
                 "partial"
                 if pending_errors
@@ -876,6 +952,7 @@ async def _execute_enforce(
                     for c in closed_orders
                 ][:50],
                 "rejected": [str(r.get("symbol") or "") for r in rejections][:50],
+                "non_actionable": skipped_non_actionable[:50],
             },
         )
 
@@ -904,6 +981,13 @@ async def _build_row(
     """
     v = verdict.get("verdict") or {}
     tp = v.get("trade_plan") or {}
+    action = _normalize_action(v.get("action"))
+
+    # A non-entry verdict is an analysis outcome, not a failed trade. Returning
+    # before plan/gate/sizing keeps it out of the rejection log and the order
+    # book (the historical "Entry must be finite and positive, got 0" bucket).
+    if not _is_actionable_long(action):
+        return None, None
 
     sector = str(
         verdict.get("sector") or brief_section.get("sector") or "Unknown"
@@ -925,6 +1009,25 @@ async def _build_row(
             "reason": reason, "notes": notes,
             "template": template_name, "regime": regime_name,
         }
+
+    # Final hard invariant before gate/sizing: this is deliberately independent
+    # of synthesis so a malformed/legacy verdict cannot reach a pending order.
+    anchors, anchor_error = _entry_anchors(v)
+    stop_geometry = _finite_number(v.get("stop_loss"))
+    raw_targets = list(v.get("targets") or [])
+    geometry_error = anchor_error
+    if geometry_error is None:
+        for anchor in anchors:
+            geometry_error = _long_geometry_error(anchor, stop_geometry, raw_targets)
+            if geometry_error:
+                break
+    if geometry_error:
+        return None, _rejection(
+            "plan",
+            geometry_error,
+            f"entry={v.get('entry_zone_low')} stop={v.get('stop_loss')} "
+            f"targets={v.get('targets') or []}",
+        )
 
     # Extract gate
     # D-77/A4: no structural target inside the family band is a rejection, not

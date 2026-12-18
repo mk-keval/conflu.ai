@@ -152,8 +152,9 @@ def test_filled_row_inherits_the_order_sample_version() -> None:
 
 def test_worse_moo_fill_caps_shares_at_planned_risk() -> None:
     # 20% of 100k = $20k notional; plan risk = $1k at a $5 stop.
-    # Fill 102 → risk-based shares 1000/7 = 142.86 (notional would be 196.08).
-    assert pending.planned_shares(_order(), 102.0) == 142.86
+    # Fill 102 → risk-based shares 1000/7 = 142.8571 at the P3-7 4-decimal
+    # persistence boundary (notional would be 196.08).
+    assert pending.planned_shares(_order(), 102.0) == 142.8571
 
 
 def test_same_session_stop_closes_at_minus_one_r() -> None:
