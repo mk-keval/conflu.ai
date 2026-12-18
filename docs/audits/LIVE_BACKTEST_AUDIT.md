@@ -960,3 +960,26 @@ Applied after the paper-trade/rejection audit. No schema migration and no live D
 - **No-gate fallback — fixed and verified.** `backend/app/domain/ticker_analysis/orchestrator.py:_attach_fallback_gate` applies macro first when a regime is available and then always attaches a gate; a missing regime no longer leaves a verdict gate-less. Existing gates are never overwritten.
 - **Related replay drift — fixed.** `backend/app/infrastructure/backtest/replay.py:LABEL_TO_REGIME` now maps `Ranging -> ranging` to match `morning_brief._REGIME_LABEL_MAP` (P3-5). Without it, a `Ranging` regime silently falls back to `neutral` when replaying screens.
 - Tests: `backend/tests/test_live_rejection_fill_fixes.py` (20 new tests). Targeted suite 72 passed. Full backend suite: 4 failed, 1294 passed; the four failures are pre-existing/environmental (Swagger UI e2e, date-dependent insider-cluster truncation, two `test_synthesis_geometry` cases that predate this pass and exercise `synthesis` only).
+
+### Appended replay, rejection counterfactual and consistency fixes (2026-12-18)
+
+The verification pass kept baseline replay **run 2** intact and appended **run 3** through `replay_store.append_run()`. No replace/delete path was invoked; a pre-append database backup exists at `data/backups/paper_trades_pre_append_20261218.db`. The new run is labelled with window `2026-08-20..2026-10-19`, `rules_version=v0.1`, `code_version=6af0b6f`, costs `10 bps` fees + `5 bps` slippage, `risk_pct=1.0`, `account_value=100000.0`, and `baseline_run_id=2`.
+
+| Run | Trades | Win rate | Expectancy R | Profit factor R | P&L USD | Avg hold bars |
+|---|---:|---:|---:|---:|---:|---:|
+| 2 (baseline) | 371 | 0.3073 | -0.2029 | 0.6338 | -99,788.03 | 8.43 |
+| 3 (appended) | 616 | 0.4140 | +0.0104 | 1.0208 | -31,434.49 | 9.62 |
+
+Post-run read-only counts were `paper_trades=14`, `pending_orders=20`, `rejections=181`, `workflow_runs=29`, `replay_runs=(2,3)`, `replay_trades=(2:371, 3:616)`. The shell exit code 1 was PowerShell treating the pre-existing `CONFLU_SHARE__SECRET_KEY is not set` stderr warning as an error; the replay logged `replay.stored mode=append rows=616 run_id=3`. Artifact: `docs/backtests/replay_20261218_141528.json`. This replay verifies the state at `6af0b6f`; it does not include the later `6a73184` consistency fixes.
+
+`scripts/analyze_live_rejections.py` produced `docs/backtests/live_rejection_counterfactual_20261218.json` from a read-only SQLite connection: 181 rejections, 145 with T+1 bars, 126 symbols with data, `code_version=6af0b6f`. T+1 is the first daily bar strictly after `date_seen`; planned entry/stop come from rejection notes; unsubmitted limit orders are not assumed to fill. MFE/MAE are 20-session excursions from the planned entry. This is analysis only and changes no forward scorecard.
+
+Additional fixes closed from the rejection evidence:
+
+- **Central action score — fixed.** `macro_overlay.ACTION_TO_SCORE`/`action_to_score()` is now used by `synthesise`, `_attach_fallback_gate`, and `get_market_regime_adjustment`. `STRONG BUY` scores `1.0` instead of neutral; TMO's inverted `STRONG BUY` plans were the motivating case.
+- **Post-macro long geometry — fixed.** `apply_macro_adjustment()` calls `long_geometry_error()` after macro changes. Inverted stops or targets at/below any entry anchor now downgrade the verdict to `WATCH`, clear levels/targets/trade plan, cap conviction at 4, set `plan_rejection="geometry_inverted"`, and record the reason in dealbreakers, red flags, and thesis instead of becoming a workflow rejection.
+- **Gate-build failure — fixed.** `_attach_fallback_gate()` now attaches an explicit `CONDITIONAL` gate with `data_gaps=["gate_evaluation_failed"]` and a manual-verification note when gate evaluation fails; a verdict is never left gate-less. NWE/BUY and HAS-style historical patterns are covered.
+- **Boundary precision — fixed.** `gate._format_pct()` renders `10.0157%` as `10.02%` in stop-ceiling rejections. Pass/fail behavior did not change. Because `evaluate_stop_distance` is HIGH risk in GitNexus, only message formatting was edited.
+- **D1 first-target rule — deferred.** WST (`r1=0.90`, T+1 MFE +14.45% / 2.19R, not stopped) and RL (`r1=0.84`, MFE +10.96% / 0.92R, not stopped) were rejected by strict `r1 >= 1.0`. No rule changed; this needs an explicit policy decision because it affects sizing and frozen forward rules.
+
+Verification: targeted `test_live_rejection_fill_fixes.py`, `test_gate.py`, `test_replay.py` => 59 passed. Full backend suite => `4 failed, 1304 passed, 43 warnings`; the four failures are the known environmental/date-dependent/older-fixture cases. GitNexus `detect_changes(scope=all)` reported 23 changed symbols, one affected process (`Get_market_regime_adjustment → _unknown_regime`), MEDIUM risk. Decision record: `docs/DECISIONS/D-90-live-replay-verification-and-consistency-fixes.md`.
