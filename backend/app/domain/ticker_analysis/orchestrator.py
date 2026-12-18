@@ -432,19 +432,15 @@ def _attach_fallback_gate(
     if macro_regime_dict:
         try:
             from backend.app.domain.ticker_analysis.macro_overlay import (
-                apply_macro_adjustment, get_macro_adjustment,
+                action_to_score, apply_macro_adjustment, get_macro_adjustment,
             )
-            action_to_score = {
-                "BUY": 0.8, "ACCUMULATE": 0.4, "WATCH": 0.1,
-                "HOLD": -0.1, "REDUCE": -0.4, "AVOID": -0.8,
-            }
             adj = get_macro_adjustment(
                 vix=float(macro_regime_dict.get("vix", 20.0)),
                 composite_score=float(macro_regime_dict.get("composite_score", 50.0)),
                 risk_appetite_score=float(macro_regime_dict.get("risk_appetite_score", 50.0)),
                 sector_breadth_pct=float(macro_regime_dict.get("sector_breadth_pct", 50.0)),
                 safe_haven_score=float(macro_regime_dict.get("safe_haven_score", 50.0)),
-                weighted_score=action_to_score.get(verdict.action, 0.0),
+                weighted_score=action_to_score(verdict.action),
                 verdict=verdict,
             )
             verdict = apply_macro_adjustment(verdict, adj)
@@ -480,7 +476,32 @@ def _attach_fallback_gate(
         return verdict.model_copy(update={"gate": evaluate_gate(gate_input)})
     except Exception:
         log.exception("early_return_gate_failed", symbol=symbol)
-        return verdict
+        # A gate-less verdict is a hard rejection downstream. Even when gate
+        # construction fails (missing/degraded ticker data), attach an explicit
+        # CONDITIONAL gate so the verdict stays reviewable instead of vanishing.
+        from backend.app.domain.ticker_analysis.models import GateResult, GateStepResult
+
+        return verdict.model_copy(
+            update={
+                "gate": GateResult(
+                    overall="CONDITIONAL",
+                    steps=[
+                        GateStepResult(
+                            name="Risk/Reward",
+                            passed=False,
+                            conditional=True,
+                            note=(
+                                "Gate could not be evaluated from available ticker data; "
+                                "manual verification required before any order."
+                            ),
+                        )
+                    ],
+                    conviction_score=verdict.conviction,
+                    symbol=symbol,
+                    data_gaps=["gate_evaluation_failed"],
+                )
+            }
+        )
 
 
 class TickerAnalysisService:

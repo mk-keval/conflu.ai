@@ -21,7 +21,9 @@ from backend.app.domain.ticker_analysis.models import (
     GateResult,
     GateStepResult,
 )
+from backend.app.domain.ticker_analysis import macro_overlay
 from backend.app.domain.ticker_analysis.orchestrator import _attach_fallback_gate
+from backend.app.domain.workflow import gate as gate_mod
 from backend.app.domain.workflow import pending
 
 
@@ -296,3 +298,101 @@ def test_no_gate_fallback_preserves_an_existing_gate() -> None:
     )
     assert out.gate is gate
     assert out.stop_loss == 95.0
+
+
+def test_action_score_includes_strong_buy() -> None:
+    assert macro_overlay.action_to_score("STRONG BUY") == 1.0
+    assert macro_overlay.action_to_score("strong buy") == 1.0
+    assert macro_overlay.action_to_score("unknown") == 0.0
+
+
+def test_market_regime_adjustment_uses_central_action_score(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, object] = {}
+
+    def _fake_adjustment(**kwargs: object) -> macro_overlay.MacroAdjustment:
+        captured.update(kwargs)
+        return macro_overlay.MacroAdjustment()
+
+    async def _fake_regime() -> object:
+        return SimpleNamespace(
+            vix=SimpleNamespace(value=20.0),
+            composite_score=50.0,
+            risk_appetite=SimpleNamespace(score=50.0),
+            sector_breadth=SimpleNamespace(value=50.0),
+            safe_haven=SimpleNamespace(score=50.0),
+        )
+
+    monkeypatch.setattr(macro_overlay, "get_macro_adjustment", _fake_adjustment)
+    monkeypatch.setattr(
+        "backend.app.infrastructure.market.regime.get_market_regime_async",
+        _fake_regime,
+    )
+
+    macro_overlay.get_market_regime_adjustment(_analysis_verdict(action="STRONG BUY"))
+    assert captured["weighted_score"] == 1.0
+
+
+def test_macro_geometry_invariant_downgrades_inverted_strong_buy() -> None:
+    verdict = _analysis_verdict(
+        action="STRONG BUY",
+        entry_basis=101.0,
+        entry_zone_low=100.0,
+        entry_zone_high=102.0,
+        stop_loss=100.5,
+        targets=[110.0],
+        risk_reward=3.0,
+    )
+    out = macro_overlay.apply_macro_adjustment(verdict, macro_overlay.MacroAdjustment())
+    assert out.action == "WATCH"
+    assert out.entry_zone_low is None
+    assert out.stop_loss is None
+    assert out.targets == []
+    assert out.plan_rejection == "geometry_inverted"
+    assert "Long plan invariant failed" in out.thesis
+
+
+def test_macro_geometry_invariant_rejects_target_at_entry() -> None:
+    verdict = _analysis_verdict(
+        action="BUY",
+        entry_basis=101.0,
+        entry_zone_low=100.0,
+        entry_zone_high=102.0,
+        stop_loss=95.0,
+        targets=[100.5],
+    )
+    out = macro_overlay.apply_macro_adjustment(verdict, macro_overlay.MacroAdjustment())
+    assert out.action == "WATCH"
+    assert "target 100.5000 must be above entry 101.0000" in out.thesis
+
+
+@pytest.mark.parametrize(
+    ("symbol", "action"),
+    [("NWE", "BUY"), ("HAS", "WATCH"), ("HAS", "ACCUMULATE")],
+)
+def test_historical_no_gate_patterns_attach_gate(symbol: str, action: str) -> None:
+    verdict = _analysis_verdict(
+        action=action,
+        entry_zone_low=None,
+        entry_zone_high=None,
+        stop_loss=None,
+        targets=[],
+        risk_reward=None,
+        position_size_pct=0,
+    )
+    out = _attach_fallback_gate(verdict, **_fallback_kwargs(symbol=symbol))
+    assert out.gate is not None
+
+
+def test_no_gate_fallback_attaches_gate_when_gate_build_fails() -> None:
+    verdict = _analysis_verdict()
+    out = _attach_fallback_gate(verdict, **_fallback_kwargs(tv_data=object()))
+    assert out.gate is not None
+    assert out.gate.overall == "CONDITIONAL"
+    assert "manual verification required" in out.gate.steps[0].note
+    assert out.gate.data_gaps == ["gate_evaluation_failed"]
+
+
+def test_stop_ceiling_rejection_shows_actual_precision() -> None:
+    step = gate_mod.evaluate_stop_distance(100.0, 89.9843, 10.0)
+    assert step.passed is False
+    assert "Stop distance 10.02%" in step.note

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from math import isfinite
 from typing import Any
 
 from backend.app.domain.ticker_analysis.models import AnalysisVerdict
@@ -26,6 +27,87 @@ VIX_ELEVATED = 25   # Elevated
 VIX_NORMAL_HIGH = 20  # Normal high
 VIX_NORMAL = 15     # Normal
 VIX_LOW = 12        # Low / complacent
+
+# Central action-score map. STRONG BUY used to be absent from the two inline
+# maps, so a top-conviction long was scored as neutral for macro skip logic.
+ACTION_TO_SCORE: dict[str, float] = {
+    "STRONG BUY": 1.0,
+    "BUY": 0.8,
+    "ACCUMULATE": 0.4,
+    "WATCH": 0.1,
+    "HOLD": -0.1,
+    "REDUCE": -0.4,
+    "AVOID": -0.8,
+    "SKIP": -1.0,
+}
+
+LONG_ACTIONS = ("BUY", "ACCUMULATE", "WATCH", "STRONG BUY")
+
+
+def action_to_score(action: str | None) -> float:
+    """Map any verdict action to a macro-weighted score (STRONG BUY included)."""
+    return ACTION_TO_SCORE.get(str(action or "").upper(), 0.0)
+
+
+def long_geometry_error(verdict: AnalysisVerdict) -> str | None:
+    """Trace inverted long geometry across every present entry anchor.
+
+    The workflow rejects a long plan when the stop is not below *every* entry
+    anchor. This helper enforces the same invariant at the source so a bad plan
+    is downgraded and explained before it can become a rejection note.
+    """
+    if verdict.action not in LONG_ACTIONS:
+        return None
+
+    anchors: list[float] = []
+    for field_name in ("entry_basis", "entry_zone_low", "entry_zone_high"):
+        raw_anchor = getattr(verdict, field_name, None)
+        if raw_anchor is None:
+            continue
+        try:
+            anchor = float(raw_anchor)
+        except (TypeError, ValueError):
+            return f"Long plan invariant failed: {field_name} must be finite and positive"
+        if not isfinite(anchor) or anchor <= 0:
+            return f"Long plan invariant failed: {field_name} must be finite and positive"
+        if anchor not in anchors:
+            anchors.append(anchor)
+
+    raw_stop = verdict.stop_loss
+    if raw_stop is None:
+        if not anchors and not verdict.targets:
+            return None
+        return "Long plan invariant failed: stop must be finite and positive"
+    try:
+        stop = float(raw_stop)
+    except (TypeError, ValueError):
+        return "Long plan invariant failed: stop must be finite and positive"
+    if not isfinite(stop) or stop <= 0:
+        return "Long plan invariant failed: stop must be finite and positive"
+
+    for anchor in anchors:
+        if stop >= anchor:
+            return (
+                f"Long plan invariant failed: stop {stop:.4f} must be below "
+                f"entry {anchor:.4f}"
+            )
+
+    for raw_target in verdict.targets or []:
+        if raw_target is None or raw_target == "":
+            continue
+        try:
+            target = float(raw_target)
+        except (TypeError, ValueError):
+            return "Long plan invariant failed: target must be finite and positive"
+        if not isfinite(target) or target <= 0:
+            return "Long plan invariant failed: target must be finite and positive"
+        for anchor in anchors:
+            if target <= anchor:
+                return (
+                    f"Long plan invariant failed: target {target:.4f} must be "
+                    f"above entry {anchor:.4f}"
+                )
+    return None
 
 
 def get_macro_adjustment(
@@ -228,6 +310,30 @@ def apply_macro_adjustment(verdict: AnalysisVerdict, adjustment: MacroAdjustment
             f"Macro quality bias: favor high-quality names (boost +{adjustment.quality_bias_boost:.0%})"
         )
 
+    # Final post-macro invariant: never emit an inverted long plan. This is the
+    # same check the workflow applies before sizing, but surfaced here so the
+    # reason is recorded in the verdict instead of arriving as a rejection.
+    geometry_error = long_geometry_error(verdict)
+    if geometry_error is not None:
+        if geometry_error not in verdict.dealbreakers:
+            verdict.dealbreakers.append(geometry_error)
+        if geometry_error not in verdict.key_red_flags:
+            verdict.key_red_flags.append(geometry_error)
+        verdict.thesis = f"Macro geometry invariant: {geometry_error} | {verdict.thesis}"
+        verdict.action = "WATCH"
+        verdict.conviction = min(verdict.conviction, 4)
+        verdict.entry_zone_low = None
+        verdict.entry_zone_high = None
+        verdict.entry_basis = None
+        verdict.stop_loss = None
+        verdict.targets = []
+        verdict.risk_reward = None
+        verdict.position_size_pct = 0
+        verdict.trade_plan = None
+        verdict.structural_stop_level = None
+        verdict.structural_target_levels = []
+        verdict.plan_rejection = "geometry_inverted"
+
     return verdict
 
 
@@ -263,6 +369,6 @@ def get_market_regime_adjustment(verdict: AnalysisVerdict, tv_data: dict[str, An
         risk_appetite_score=regime.risk_appetite.score,
         sector_breadth_pct=regime.sector_breadth.value,
         safe_haven_score=regime.safe_haven.score,
-        weighted_score=0,  # Would need to pass from verdict
+        weighted_score=action_to_score(verdict.action),
         verdict=verdict,
     )

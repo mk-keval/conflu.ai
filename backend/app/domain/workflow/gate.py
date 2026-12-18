@@ -99,6 +99,12 @@ class GateInput:
     setup_family: str | None = None
 
 
+def _format_pct(value: float) -> str:
+    """Show significant precision; keep one decimal for whole/tenth values."""
+    text = f"{value:.4g}"
+    return text if "." in text or "e" in text.lower() else f"{text}.0"
+
+
 def evaluate_stop_distance(
     entry: float | None,
     stop: float | None,
@@ -125,7 +131,10 @@ def evaluate_stop_distance(
     distance = (entry - stop) / entry * 100
     return GateStepResult(
         name="Risk/Reward", passed=distance <= max_stop_distance_pct,
-        note=f"Stop distance {distance:.1f}% versus configured ceiling {max_stop_distance_pct:.1f}%.",
+        note=(
+            f"Stop distance {_format_pct(distance)}% versus configured ceiling "
+            f"{_format_pct(max_stop_distance_pct)}%."
+        ),
     )
 
 

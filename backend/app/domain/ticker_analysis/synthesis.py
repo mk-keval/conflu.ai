@@ -1807,12 +1807,10 @@ def synthesise(
     macro_size_multiplier = 1.0
     if macro_regime:
         try:
-            from backend.app.domain.ticker_analysis.macro_overlay import get_macro_adjustment, apply_macro_adjustment
-            action_to_score = {
-                "BUY": 0.8, "ACCUMULATE": 0.4, "WATCH": 0.1,
-                "HOLD": -0.1, "REDUCE": -0.4, "AVOID": -0.8,
-            }
-            macro_weighted = action_to_score.get(action, 0.0)
+            from backend.app.domain.ticker_analysis.macro_overlay import (
+                action_to_score, apply_macro_adjustment, get_macro_adjustment,
+            )
+            macro_weighted = action_to_score(action)
             provisional = AnalysisVerdict(
                 action=action,
                 conviction=conviction,
