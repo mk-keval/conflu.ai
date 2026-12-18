@@ -949,3 +949,14 @@ Phase 3 source fixes were implemented after the read-only audit, following the l
 - P3-8 (UNCLEAR/latent): **fixed defensively (D)**. Family rows missing T1 rejected at enforce/build time and sync-exits returns explicit invariant-violation skip; live DB still had 0 such rows at audit time (`backend/app/api/routers/workflow.py`).
 
 Verification: `backend/tests/test_phase3_live_trade_fixes.py` (18 passed) + phase1/phase2 regression tests (36 passed combined).
+
+### Rejection/fill fix pass status (2026-12-18)
+
+Applied after the paper-trade/rejection audit. No schema migration and no live DB mutation; `data/paper_trades.db` was read-only throughout.
+
+- **Fill/entry revalidation — fixed.** `backend/app/domain/workflow/pending.py` now checks the actual fill against the stored long plan before booking: `fill <= stop` or `fill >= T1` cancels the MOO/limit fill as a stale zone. `revalidate_fill()` records planned→actual entry gap and degraded T1 R; `build_filled_row()` appends that audit note.
+- **Non-actionable actions before sizing — fixed.** `backend/app/api/routers/workflow.py` skips HOLD/WATCH/REDUCE/AVOID/SKIP/SELL verdicts before gate/portfolio-fit/sizing, so an analysis outcome can no longer appear as `Sizing rejected: Entry must be finite and positive, got 0`. `_build_row` is also guarded, and the run log reports skipped symbols under `non_actionable`.
+- **Hard long-geometry invariant — fixed.** `_build_row` rejects any actionable long where `stop >= entry` or a target is not above the entry, checked against every present anchor (`entry_zone_low`, `entry_basis`, `entry_zone_high`) before gate evaluation. Non-finite/zero levels are rejected explicitly.
+- **No-gate fallback — fixed and verified.** `backend/app/domain/ticker_analysis/orchestrator.py:_attach_fallback_gate` applies macro first when a regime is available and then always attaches a gate; a missing regime no longer leaves a verdict gate-less. Existing gates are never overwritten.
+- **Related replay drift — fixed.** `backend/app/infrastructure/backtest/replay.py:LABEL_TO_REGIME` now maps `Ranging -> ranging` to match `morning_brief._REGIME_LABEL_MAP` (P3-5). Without it, a `Ranging` regime silently falls back to `neutral` when replaying screens.
+- Tests: `backend/tests/test_live_rejection_fill_fixes.py` (20 new tests). Targeted suite 72 passed. Full backend suite: 4 failed, 1294 passed; the four failures are pre-existing/environmental (Swagger UI e2e, date-dependent insider-cluster truncation, two `test_synthesis_geometry` cases that predate this pass and exercise `synthesis` only).

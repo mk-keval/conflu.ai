@@ -275,3 +275,27 @@ Append-only. Do not alter prior rows.
 - Notes:
   - No full backend suite run (known pre-existing unrelated failures in `test_insider_cluster.py`).
   - No live server/DB mutation; DB P3-8 evidence remains 0 rows.
+
+## Task: High-priority rejection/fill fix pass (2026-12-18)
+
+- Scope: four approved findings from the paper-trade/rejection audit — fill/entry revalidation, skip non-actionable actions before sizing, hard long-geometry invariant, verify no-gate fallback. No schema migration; no live enforce/replay run; `data/paper_trades.db` stayed read-only.
+- GitNexus impact before edits (`repo="conflu.ai"`):
+  - `_build_row`: LOW (direct caller `_execute_enforce`; flows `run_close`, `enforce_paper_trades`).
+  - `_execute_enforce`: LOW (same two flows).
+  - `pending.build_filled_row`, `planned_shares`, `evaluate_order`, `create_pending_order`: LOW.
+  - `TickerAnalysisService.analyze`: LOW (professional analysis route).
+  - `LABEL_TO_REGIME` (`backend/app/infrastructure/backtest/replay.py`): LOW (module-level map; no indexed callers).
+  - `journal_store._migrate`: HIGH (15 dependents) — deliberately not edited; audit data stays in note/status columns.
+- Code changes:
+  - `backend/app/api/routers/workflow.py`: `_ACTIONABLE_LONG_ACTIONS`, `_normalize_action`, `_is_actionable_long`, `_finite_number`, `_entry_anchors`, `_long_geometry_error`; `_execute_enforce` skips non-actionable verdicts before `_build_row` and reports them in the run log (`non_actionable` details); `_build_row` returns `(None, None)` for non-entry actions and rejects any verdict failing `stop < entry < every T1/T2/T3` against every present entry anchor (`entry_zone_low`, `entry_basis`, `entry_zone_high`) before gate/sizing.
+  - `backend/app/domain/workflow/pending.py`: `_number` now rejects NaN/inf; added `planned_entry`, `fill_geometry_error`, `revalidate_fill`; `evaluate_order` cancels MOO/limit fills whose actual price is at/below stop or at/above T1 (stale entry zone); `build_filled_row` appends an audit note comparing planned vs actual T1 R; helpers exported in `__all__`.
+  - `backend/app/domain/ticker_analysis/orchestrator.py`: extracted `_attach_fallback_gate`; a verdict with `gate is None` now always receives a gate, with macro applied first only when a regime is available. Existing gates are preserved unchanged.
+  - `backend/app/infrastructure/backtest/replay.py`: added `Ranging -> ranging` to `LABEL_TO_REGIME` (drift from P3-5 caused three replay failures and would mis-key replayed ranging windows).
+  - `backend/tests/test_workflow_endpoints.py`: enforce stub now returns an actionable BUY verdict so the queue path remains covered after the skip guard.
+  - `backend/tests/test_pending.py`: updated stale share assertion to the P3-7 4-decimal boundary (142.8571).
+- Tests added: `backend/tests/test_live_rejection_fill_fixes.py` (20 tests): non-actionable skip at `_build_row` + `_execute_enforce` (6 actions + spy), hard geometry rejections (inverted stop, target below entry, NaN stop/target, zero entry, post-macro basis mismatch), valid post-macro plan, stale-zone MOO/limit cancellation, fill gap/R audit, note provenance, and no-gate fallback (no macro / macro-before-gate / existing gate preserved).
+- Verification:
+  - `python -m py_compile` on the three changed source files: clean.
+  - Targeted: `test_live_rejection_fill_fixes.py`, `test_pending.py`, `test_phase3_live_trade_fixes.py`, `test_bundle_a_workflow.py`, `test_workflow_endpoints.py` => 72 passed.
+  - Full `pytest backend/tests -q` => 4 failed, 1294 passed, 43 warnings. Remaining failures are pre-existing/unrelated: `test_tv_screener_e2e.py::TestSwaggerUI::test_swagger_ui_loads` (environment), `test_insider_cluster.py::TestDetectInsiderCluster::test_finding_truncates_many_buyers` (date-dependent), and two `test_synthesis_geometry.py` cases stale against the stricter P3-4 geometry rules (they import only `synthesis`, untouched by this pass).
+- Next: `gitnexus_detect_changes`, commit phasewise, push, then rerun the 4-month replay + rejection counterfactual with the old replay kept as baseline.
