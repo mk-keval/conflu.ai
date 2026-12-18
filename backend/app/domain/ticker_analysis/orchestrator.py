@@ -407,6 +407,82 @@ def _collect_data_quality_warnings(
     return warnings
 
 
+def _attach_fallback_gate(
+    verdict: AnalysisVerdict,
+    *,
+    symbol: str,
+    macro_regime_dict: dict[str, Any] | None,
+    tv_data: dict[str, Any] | None,
+    tech_daily: TechnicalAnalysis | None,
+    tech_weekly: TechnicalAnalysis | None,
+    price: Any,
+    sent: SentimentAnalysis | None,
+    options_flow: Any,
+    setup_family: Any,
+) -> AnalysisVerdict:
+    """Gate verdicts that synthesis returned early without a gate.
+
+    Macro is applied first when a regime is available so the gate sees final
+    post-macro geometry (P3-1 B). A missing regime must never leave a verdict
+    gate-less: the workflow rejects those as "No gate attached to verdict".
+    """
+    if verdict.gate is not None:
+        return verdict
+
+    if macro_regime_dict:
+        try:
+            from backend.app.domain.ticker_analysis.macro_overlay import (
+                apply_macro_adjustment, get_macro_adjustment,
+            )
+            action_to_score = {
+                "BUY": 0.8, "ACCUMULATE": 0.4, "WATCH": 0.1,
+                "HOLD": -0.1, "REDUCE": -0.4, "AVOID": -0.8,
+            }
+            adj = get_macro_adjustment(
+                vix=float(macro_regime_dict.get("vix", 20.0)),
+                composite_score=float(macro_regime_dict.get("composite_score", 50.0)),
+                risk_appetite_score=float(macro_regime_dict.get("risk_appetite_score", 50.0)),
+                sector_breadth_pct=float(macro_regime_dict.get("sector_breadth_pct", 50.0)),
+                safe_haven_score=float(macro_regime_dict.get("safe_haven_score", 50.0)),
+                weighted_score=action_to_score.get(verdict.action, 0.0),
+                verdict=verdict,
+            )
+            verdict = apply_macro_adjustment(verdict, adj)
+        except Exception:
+            log.exception("early_return_macro_failed", symbol=symbol)
+
+    try:
+        from backend.app.domain.workflow.gate import build_gate_input, evaluate_gate
+        gate_input = build_gate_input(
+            symbol=symbol,
+            avg_daily_volume_usd=tv_data.get("avg_daily_volume_usd_calc") if tv_data else None,
+            volume_ratio=tv_data.get("relative_volume_10d_calc") if tv_data else None,
+            daily_trend=tech_daily.ma_alignment if tech_daily else None,
+            weekly_trend=tech_weekly.ma_alignment if tech_weekly else None,
+            price=price,
+            entry_low=verdict.entry_zone_low,
+            entry_high=verdict.entry_zone_high,
+            stop_loss=verdict.stop_loss,
+            targets=verdict.targets,
+            risk_reward=verdict.risk_reward,
+            conviction=verdict.conviction,
+            catalyst_bias=tv_data.get("catalyst_bias_direction") if tv_data else None,
+            sector=tv_data.get("sector", "") if tv_data else "",
+            entry_type="initial",
+            position_size_pct=verdict.position_size_pct,
+            open_positions=[],
+            max_stop_distance_pct=10.0,
+            short_interest_pct=sent.short_interest_pct if sent else None,
+            institutional_ownership=sent.institutional_ownership if sent else None,
+            options_flow=options_flow.get("bias") if options_flow else None,
+            setup_family=setup_family,
+        )
+        return verdict.model_copy(update={"gate": evaluate_gate(gate_input)})
+    except Exception:
+        log.exception("early_return_gate_failed", symbol=symbol)
+        return verdict
+
+
 class TickerAnalysisService:
     """Elite-trader-grade ticker analysis service.
 
@@ -765,50 +841,21 @@ class TickerAnalysisService:
             macro_regime=macro_regime_dict,
         )
         # P3-1 B fallback: early-return verdicts from synthesis skip the normal
-        # macro-before-gate path. Apply macro and compute gate here so they are
-        # still macro-aware and have a gate.
-        if macro_regime_dict and verdict.gate is None:
-            try:
-                from backend.app.domain.ticker_analysis.macro_overlay import get_macro_adjustment, apply_macro_adjustment
-                action_to_score = {"BUY": 0.8, "ACCUMULATE": 0.4, "WATCH": 0.1, "HOLD": -0.1, "REDUCE": -0.4, "AVOID": -0.8}
-                adj = get_macro_adjustment(
-                    vix=float(macro_regime_dict.get("vix", 20.0)),
-                    composite_score=float(macro_regime_dict.get("composite_score", 50.0)),
-                    risk_appetite_score=float(macro_regime_dict.get("risk_appetite_score", 50.0)),
-                    sector_breadth_pct=float(macro_regime_dict.get("sector_breadth_pct", 50.0)),
-                    safe_haven_score=float(macro_regime_dict.get("safe_haven_score", 50.0)),
-                    weighted_score=action_to_score.get(verdict.action, 0.0),
-                    verdict=verdict,
-                )
-                verdict = apply_macro_adjustment(verdict, adj)
-                from backend.app.domain.workflow.gate import build_gate_input, evaluate_gate
-                gate_input = build_gate_input(
-                    symbol=symbol,
-                    avg_daily_volume_usd=tv_data.get("avg_daily_volume_usd_calc") if tv_data else None,
-                    volume_ratio=tv_data.get("relative_volume_10d_calc") if tv_data else None,
-                    daily_trend=tech_daily.ma_alignment if tech_daily else None,
-                    weekly_trend=tech_weekly.ma_alignment if tech_weekly else None,
-                    price=price,
-                    entry_low=verdict.entry_zone_low,
-                    entry_high=verdict.entry_zone_high,
-                    stop_loss=verdict.stop_loss,
-                    targets=verdict.targets,
-                    risk_reward=verdict.risk_reward,
-                    conviction=verdict.conviction,
-                    catalyst_bias=tv_data.get("catalyst_bias_direction") if tv_data else None,
-                    sector=tv_data.get("sector", "") if tv_data else "",
-                    entry_type="initial",
-                    position_size_pct=verdict.position_size_pct,
-                    open_positions=[],
-                    max_stop_distance_pct=10.0,
-                    short_interest_pct=sent.short_interest_pct if sent else None,
-                    institutional_ownership=sent.institutional_ownership if sent else None,
-                    options_flow=options_flow.get("bias") if options_flow else None,
-                    setup_family=request.setup_family,
-                )
-                verdict = verdict.model_copy(update={"gate": evaluate_gate(gate_input)})
-            except Exception:
-                self.log.exception("early_return_macro_gate_failed", symbol=symbol)
+        # macro-before-gate path. Macro is applied first when available, then a
+        # gate is always attached — a gate-less verdict is a rejection, not a
+        # valid analysis outcome.
+        verdict = _attach_fallback_gate(
+            verdict,
+            symbol=symbol,
+            macro_regime_dict=macro_regime_dict,
+            tv_data=tv_data,
+            tech_daily=tech_daily,
+            tech_weekly=tech_weekly,
+            price=price,
+            sent=sent,
+            options_flow=options_flow,
+            setup_family=request.setup_family,
+        )
 
         # ── 3b. Apply macro regime overlay + D-46 surface context ──
         # The existing macro overlay adjusts the verdict based on VIX/risk-appetite.
