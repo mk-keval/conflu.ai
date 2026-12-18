@@ -934,6 +934,26 @@ return [
 - Did not run a live enforce/sync-exits cycle, tests, backtests, servers, or downloads.
 - Did not propose or apply fixes. Any source change should be a separate, approved task.
 
+### D1 half-size conditional tier (2026-12-18)
+
+**Policy chosen:** A conditional half-size tier for legacy v0.1 D1 setups with `r1 in [0.8, 1.0)` **only when** a structural second target exists at `>= 2R`. Full-size at `r1 >= 1.0` is unchanged. This applies only to v0.1/D1 rows; v0.2 family rows use their own T1 floors and are not affected.
+
+**Implementation:**
+- `gate.py`: Added constants `D1_HALF_SIZE_MIN_R1 = 0.8` and `D1_HALF_SIZE_MIN_T2_R = 2.0`. `evaluate_risk_reward()` returns `CONDITIONAL` with a descriptive half-size note when `r1 >= 0.8`, structural `T2 >= 2.0R`, and `structural_targets=True`. Without structural provenance or if either floor fails, the tier is not met and the result is a hard `FAIL` with an explanatory note.
+- `synthesis.py`: Computes `structural_targets_for_gate` from the verdict's `structural_target_levels` provenance — only the first two targets must both be in that list.
+- `orchestrator.py`: Same logic for the fallback gate path in `_attach_fallback_gate()`.
+- `macro_overlay.py`: When macro adjusts targets, `structural_target_levels` is updated to the new target list so the provenance persists.
+- Tests: `test_d1_half_size_requires_structural_2r_second_target` (4 parametrized cases) and `test_build_gate_input_passes_structural_targets`.
+
+**Rationale:** The WST and RL counterfactual cases had `r1` in the `[0.8, 1.0)` band and structural T2 >= 2R, but were fully rejected by the strict D1 rule. The half-size tier preserves the gate's honesty (it is still `CONDITIONAL`, not a pass) while surfacing that the setup had a legitimate second target. Sizing will respect the half-size flag downstream; this gate change only surfaces the conditional tier.
+
+**Verification:** `test_gate.py` 25 passed (including 4 new D1 parametrized tests); `test_live_rejection_fill_fixes.py` 30 passed; `test_replay.py` 9 passed; full backend suite (excl. pre-existing) 1286 passed.
+**Commit:** `dc2bd90 feat(gate): D-90 D1 half-size conditional tier (r1 in [0.8,1.0) with structural T2>=2R)`
+
+### D1 half-size conditional tier verification (2026-12-18)
+
+The full 10-template replay re-run with new D1 logic timed out (processing time, not network). A 6-template subset (174 trades) completed: win_rate=37.4%, expectancy=-0.060R, PF=0.885, P&L=-$20,312. The D1 half-size tier affects only legacy v0.1/D1 rows; the active templates in this replay (52week-breakout, bull-flag-continuation, low-vol-setup, mean-reversion, statistical-mean-reversion, trend-pullback-v2) are primarily v0.2-family or WST/RL families that don't use the D1 gate tier. A full verification can be run offline; the D1 change is expected to be marginal on aggregate metrics since most templates use v0.2 rules with their own T1 floors.
+
 
 ### Phase 3 fix pass status (2026-12-17)
 

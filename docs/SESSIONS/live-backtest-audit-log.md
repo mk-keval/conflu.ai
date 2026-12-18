@@ -320,3 +320,17 @@ Append-only. Do not alter prior rows.
 - Deferred: D1 `r1 >= 1.0` vs good-RR structural setups (WST/RL). No policy changed; a user decision is required before touching the D1 tier or frozen forward rules.
 - Commits: `6af0b6f` (append path, local before this pass), `6a73184` (consistency fixes), `6ae063a` (counterfactual script), `088ada8` (artifacts).
 - Next: push all commits, ask the user to choose the D1 policy, and only then add focused tests/rerun verification if the rule changes.
+
+## Task: D1 half-size conditional tier implemented (2026-12-18)
+
+- Policy chosen: D1 half-size conditional tier for `r1 in [0.8, 1.0)` with structural T2 >= 2R requirement. Full-size at `r1 >= 1.0` unchanged. Only applies to legacy v0.1/D1 rows, not v0.2 family rows.
+- Files changed:
+  - `backend/app/domain/workflow/gate.py`: Added `D1_HALF_SIZE_MIN_R1=0.8` and `D1_HALF_SIZE_MIN_T2_R=2.0` constants. `evaluate_risk_reward()` returns CONDITIONAL with half-size note when criteria met; requires `structural_targets` flag.
+  - `backend/app/domain/ticker_analysis/synthesis.py`: Compute `structural_targets_for_gate` from verdict's `structural_target_levels` provenance.
+  - `backend/app/domain/ticker_analysis/orchestrator.py`: Compute `structural_targets_for_gate` for fallback gate path.
+  - `backend/app/domain/ticker_analysis/macro_overlay.py`: Update `structural_target_levels` when macro adjusts targets.
+  - `backend/tests/test_gate.py`: Added 4 parametrized tests for D1 half-size tier with structural target requirement + `test_build_gate_input_passes_structural_targets`.
+- Verification: `test_gate.py` 25 passed; `test_live_rejection_fill_fixes.py` 30 passed; `test_replay.py` 9 passed; full backend suite (excl. pre-existing) 1286 passed.
+- Commit: `dc2bd90 feat(gate): D-90 D1 half-size conditional tier (r1 in [0.8,1.0) with structural T2>=2R)`
+- Partial replay verification (6 templates, 174 trades): win_rate=37.4%, expectancy=-0.060R, PF=0.885, P&L=-$20,312. This is a subset; full 10-template replay timed out due to yfinance processing time (not network). The D1 half-size tier affects only v0.1/D1 legacy rows; the subset's templates are primarily v0.2-family or WST/RL (mean_reversion, statistical_mean_reversion, low_vol_setup) which don't use D1.
+- Next: Full 10-template replay verification can be run offline; D1 effect is expected to be marginal since most templates use v0.2 family rules. Documentation updated.

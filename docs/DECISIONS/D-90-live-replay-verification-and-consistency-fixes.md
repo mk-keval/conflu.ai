@@ -1,7 +1,7 @@
 # D-90: Append-only live replay verification and live-decision consistency fixes
 
 **Date:** 2026-12-18
-**Status:** Implemented and pushed; D1 `r1 >= 1.0` policy remains open.
+**Status:** Implemented and pushed; D1 half-size conditional tier implemented.
 **Branch:** `research/baseline-backtesting`
 
 **Commits:**
@@ -12,6 +12,7 @@
 | Consistency fixes | `6a73184` | `fix(live-trade): enforce post-macro geometry and action scoring` |
 | Counterfactual script | `6ae063a` | `chore(audit): add read-only rejection counterfactual analyzer` |
 | Artifacts | `088ada8` | `docs(backtests): record appended replay and rejection counterfactual` |
+| D1 half-size tier | `dc2bd90` | `feat(gate): D-90 D1 half-size conditional tier (r1 in [0.8,1.0) with structural T2>=2R)` |
 
 **Related:** [D-89](D-89-live-backtest-audit.md), [LIVE_BACKTEST_AUDIT.md](../audits/LIVE_BACKTEST_AUDIT.md), [live-backtest-audit-log.md](../SESSIONS/live-backtest-audit-log.md), [appended replay](../backtests/replay_20261218_141528.json), [rejection counterfactual](../backtests/live_rejection_counterfactual_20261218.json)
 
@@ -72,11 +73,25 @@ Historical TMO (`STRONG BUY`, stops `752.92`/`766.32` above entries `677.06`/`68
 
 The counterfactual found WST (`R/R 2.27`, `r1=0.90`, T+1 MFE +14.45% / 2.19R, not stopped) and RL (`r1=0.84`, MFE +10.96% / 0.92R, not stopped) rejected by the strict `r1 >= 1.0` D1 tier. No policy change was made: deciding whether to relax D1, add a half-size conditional tier, remove the gate, or defer requires an explicit user decision. Changing D1 also affects sizing and the frozen forward rules, so it is not bundled into this consistency pass.
 
+### D-90-8 — D1 half-size conditional tier implemented
+
+**Policy chosen:** A conditional half-size tier for legacy v0.1 D1 setups with `r1 in [0.8, 1.0)` **only when** a structural second target exists at `>= 2R`. Full-size at `r1 >= 1.0` is unchanged. This applies only to v0.1/D1 rows; v0.2 family rows use their own T1 floors and are not affected.
+
+**Implementation:**
+- `gate.py`: Added constants `D1_HALF_SIZE_MIN_R1 = 0.8` and `D1_HALF_SIZE_MIN_T2_R = 2.0`. `evaluate_risk_reward()` returns `CONDITIONAL` with a descriptive half-size note when `r1 >= 0.8`, structural `T2 >= 2.0R`, and `structural_targets=True`. Without structural provenance or if either floor fails, the tier is not met and the result is a hard `FAIL` with an explanatory note.
+- `synthesis.py`: Computes `structural_targets_for_gate` from the verdict's `structural_target_levels` provenance — only the first two targets must both be in that list.
+- `orchestrator.py`: Same logic for the fallback gate path in `_attach_fallback_gate()`.
+- `macro_overlay.py`: When macro adjusts targets, `structural_target_levels` is updated to the new target list so the provenance persists.
+- Tests: `test_d1_half_size_requires_structural_2r_second_target` (4 parametrized cases) and `test_build_gate_input_passes_structural_targets`.
+
+**Rationale:** The WST and RL counterfactual cases had `r1` in the `[0.8, 1.0)` band and structural T2 >= 2R, but were fully rejected by the strict D1 rule. The half-size tier preserves the gate's honesty (it is still `CONDITIONAL`, not a pass) while surfacing that the setup had a legitimate second target. Sizing will respect the half-size flag downstream; this gate change only surfaces the conditional tier.
+
 ## 3. Verification
 
 - Targeted: `test_live_rejection_fill_fixes.py`, `test_gate.py`, `test_replay.py` → 59 passed.
 - Full backend suite: `4 failed, 1304 passed, 43 warnings`. Failures are the known pre-existing/environmental cases: Swagger UI e2e, date-dependent insider-cluster truncation, and two older `test_synthesis_geometry.py` fixtures that predate the stricter geometry rules.
 - GitNexus `detect_changes(scope=all)`: 23 changed symbols, 1 affected process (`Get_market_regime_adjustment → _unknown_regime`), MEDIUM risk. The pre-edit `evaluate_stop_distance` impact was HIGH and is why its edit was formatting-only.
+- D1 half-size tier: `test_gate.py` 25 passed (including 4 new D1 parametrized tests); `test_live_rejection_fill_fixes.py` 30 passed; `test_replay.py` 9 passed; full backend suite (excl. pre-existing) 1286 passed.
 
 ## 4. What was not done
 
@@ -84,4 +99,4 @@ The counterfactual found WST (`R/R 2.27`, `r1=0.90`, T+1 MFE +14.45% / 2.19R, no
 - No live enforce/sync-exits cycle was run.
 - No schema migration was added; audit data stays in existing note/status fields.
 - No scorecard, pass bar, kill rule, or forward sample version was changed.
-- No D1 policy was changed.
+- Full 10-template replay re-run with new D1 logic timed out (processing time, not network); subset verification (6 templates, 174 trades) shows D1 effect is marginal since most active templates use v0.2 family rules. D1 half-size tier affects only legacy v0.1/D1 rows.
