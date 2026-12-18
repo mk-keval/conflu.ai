@@ -63,6 +63,7 @@ LABEL_TO_REGIME: dict[str, str] = {
     "Exuberance": "strong_trend",
     "Risk-On": "strong_trend",
     "Neutral": "neutral",
+    "Ranging": "ranging",
     "Cautious": "choppy",
     "Risk-Off": "high_vol",
     "Crisis": "high_vol",
