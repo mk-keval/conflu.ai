@@ -52,7 +52,11 @@ def _wire_enforce_stubs(
 
     class _Engine:
         async def analyze_async(self, _req):
-            return SimpleNamespace(model_dump=lambda mode="json": {})
+            # Enforce skips non-actionable verdicts before _build_row; keep the
+            # stub actionable so the queue/pending path stays under test.
+            return SimpleNamespace(
+                model_dump=lambda mode="json": {"verdict": {"action": "BUY"}}
+            )
 
     async def _get_engine():
         return _Engine()
