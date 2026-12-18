@@ -158,6 +158,48 @@ def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, default=str)
 
 
+def _insert_run(
+    con: sqlite3.Connection,
+    run: dict[str, Any],
+    rows: list[dict[str, Any]],
+    now: str,
+) -> int:
+    cur = con.execute(
+        "INSERT INTO replay_runs (generated_at, window_start, window_end, "
+        "universe_count, templates_count, rules_version, params_json, "
+        "summary_json, metadata_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            str(run.get("generated_at") or now),
+            str(run.get("window_start") or ""),
+            str(run.get("window_end") or ""),
+            int(run.get("universe_count") or 0),
+            int(run.get("templates_count") or 0),
+            str(run.get("rules_version") or "v0.1"),
+            _json(run.get("params") or {}),
+            _json(run.get("summary") or {}),
+            _json(run.get("metadata") or {}),
+        ),
+    )
+    run_id = int(cur.lastrowid or 0)
+    records = [
+        tuple(
+            run_id if column == "run_id" else
+            now if column == "created_at" else
+            row.get(column)
+            for column in _TRADE_COLUMNS
+        )
+        for row in rows
+    ]
+    if records:
+        placeholders = ", ".join("?" * len(_TRADE_COLUMNS))
+        con.executemany(
+            f"INSERT INTO replay_trades ({', '.join(_TRADE_COLUMNS)}) "
+            f"VALUES ({placeholders})",
+            records,
+        )
+    return run_id
+
+
 def replace_run(run: dict[str, Any], rows: list[dict[str, Any]]) -> int:
     """Store ``run`` + ``rows``, replacing any previous replay. Returns run id."""
     ensure()
@@ -165,41 +207,22 @@ def replace_run(run: dict[str, Any], rows: list[dict[str, Any]]) -> int:
     with journal_store.session() as con:
         con.execute("DELETE FROM replay_trades")
         con.execute("DELETE FROM replay_runs")
-        cur = con.execute(
-            "INSERT INTO replay_runs (generated_at, window_start, window_end, "
-            "universe_count, templates_count, rules_version, params_json, "
-            "summary_json, metadata_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                str(run.get("generated_at") or now),
-                str(run.get("window_start") or ""),
-                str(run.get("window_end") or ""),
-                int(run.get("universe_count") or 0),
-                int(run.get("templates_count") or 0),
-                str(run.get("rules_version") or "v0.1"),
-                _json(run.get("params") or {}),
-                _json(run.get("summary") or {}),
-                _json(run.get("metadata") or {}),
-            ),
-        )
-        run_id = int(cur.lastrowid or 0)
-        records = []
-        for row in rows:
-            records.append(
-                tuple(
-                    run_id if column == "run_id" else
-                    now if column == "created_at" else
-                    row.get(column)
-                    for column in _TRADE_COLUMNS
-                )
-            )
-        if records:
-            placeholders = ", ".join("?" * len(_TRADE_COLUMNS))
-            con.executemany(
-                f"INSERT INTO replay_trades ({', '.join(_TRADE_COLUMNS)}) "
-                f"VALUES ({placeholders})",
-                records,
-            )
-    log.info("replay.stored", run_id=run_id, rows=len(rows))
+        run_id = _insert_run(con, run, rows, now)
+    log.info("replay.stored", run_id=run_id, rows=len(rows), mode="replace")
+    return run_id
+
+
+def append_run(run: dict[str, Any], rows: list[dict[str, Any]]) -> int:
+    """Add a replay run alongside existing ones; never deletes or rewrites rows.
+
+    ``latest_run()`` returns the new row, so a labeled verification run can be
+    compared against the retained baseline without overwriting it.
+    """
+    ensure()
+    now = _utc_now()
+    with journal_store.session() as con:
+        run_id = _insert_run(con, run, rows, now)
+    log.info("replay.stored", run_id=run_id, rows=len(rows), mode="append")
     return run_id
 
 

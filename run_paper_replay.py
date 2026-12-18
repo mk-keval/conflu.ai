@@ -33,6 +33,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -123,6 +124,11 @@ def _parse_args() -> argparse.Namespace:
         help="re-download the S&P 500 list before running",
     )
     parser.add_argument("--no-write", action="store_true", help="do not write the replay ledger")
+    parser.add_argument(
+        "--append",
+        action="store_true",
+        help="add a labeled run to the ledger without deleting the existing replay",
+    )
     parser.add_argument("--no-json", action="store_true", help="do not write the JSON artifact")
     parser.add_argument("--verbose", action="store_true", help="keep per-symbol engine logging")
     return parser.parse_args()
@@ -130,6 +136,15 @@ def _parse_args() -> argparse.Namespace:
 
 def _fmt_pf(value: float | None) -> str:
     return f"{value:5.2f}" if value else "  n/a"
+
+
+def _code_version() -> str:
+    try:
+        return subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"], text=True
+        ).strip()
+    except Exception:  # noqa: BLE001 - a label must never break a replay
+        return "unknown"
 
 
 def _print_v01_report(run: dict[str, Any], summary: dict[str, Any], args: argparse.Namespace) -> None:
@@ -314,6 +329,26 @@ async def main() -> None:
 
     run, rows, summary = result.run, result.rows, result.summary
 
+    # Provenance for an additive verification run: window, rules, code version
+    # and the exact cost/risk assumptions are carried in both the JSON artifact
+    # and the ledger metadata. ``replace_run`` runs keep their legacy shape.
+    if args.append:
+        label: dict[str, Any] = {
+            "purpose": "post-fix verification; baseline replay retained",
+            "window": f"{run['window_start']}..{run['window_end']}",
+            "rules_version": run["rules_version"],
+            "code_version": _code_version(),
+            "costs": {
+                "fees_bps": params.fees_bps,
+                "slippage_bps": params.slippage_bps,
+            },
+            "risk_pct": params.risk_pct,
+            "account_value": params.account_value,
+        }
+        baseline = replay_store.latest_run()
+        label["baseline_run_id"] = baseline["run"]["id"] if baseline else None
+        run["metadata"]["replay_label"] = label
+
     print()
     print("=" * 92)
     label = "H-09 EXPLORATORY" if h09 else "D-71"
@@ -382,11 +417,20 @@ async def main() -> None:
                         "excluded from the primary aggregate."
                     ),
                 }
-        run_id = replay_store.replace_run(run, rows)
-        print(
-            f"Stored replay run #{run_id} in data/paper_trades.db "
-            f"(replay_runs / replay_trades) — view it in Workflow -> Journal -> Replay."
-        )
+        if args.append:
+            baseline_id = (run["metadata"].get("replay_label") or {}).get("baseline_run_id")
+            run_id = replay_store.append_run(run, rows)
+            print(
+                f"Appended replay run #{run_id} in data/paper_trades.db "
+                f"(baseline run #{baseline_id} preserved). "
+                f"View it in Workflow -> Journal -> Replay."
+            )
+        else:
+            run_id = replay_store.replace_run(run, rows)
+            print(
+                f"Stored replay run #{run_id} in data/paper_trades.db "
+                f"(replay_runs / replay_trades) — view it in Workflow -> Journal -> Replay."
+            )
 
     if h09:
         print(

@@ -335,6 +335,41 @@ def _trade_row(symbol: str = "TEST", pnl: float = 1900.0) -> dict:
     }
 
 
+def test_replay_store_append_preserves_baseline() -> None:
+    from backend.app.domain.workflow import journal_store
+
+    baseline_id = replay_store.replace_run(
+        _run_payload(), [_trade_row("AAA"), _trade_row("BBB")]
+    )
+    labeled = _run_payload()
+    labeled["metadata"] = {
+        "replay_label": {
+            "window": "2026-08-20..2026-10-19",
+            "rules_version": "v0.1",
+            "costs": {"fees_bps": 10.0, "slippage_bps": 5.0},
+        }
+    }
+    new_id = replay_store.append_run(labeled, [_trade_row("CCC")])
+
+    payload = replay_store.latest_run()
+    assert payload is not None
+    assert new_id > baseline_id
+    assert payload["run"]["id"] == new_id
+    assert payload["run"]["metadata"]["replay_label"]["costs"] == {
+        "fees_bps": 10.0, "slippage_bps": 5.0
+    }
+    assert [row["symbol"] for row in payload["rows"]] == ["CCC"]
+
+    with journal_store.session() as con:
+        runs = con.execute("SELECT id FROM replay_runs ORDER BY id").fetchall()
+        baseline_trades = con.execute(
+            "SELECT symbol FROM replay_trades WHERE run_id = ? ORDER BY symbol",
+            (baseline_id,),
+        ).fetchall()
+    assert [row[0] for row in runs] == [baseline_id, new_id]
+    assert [row[0] for row in baseline_trades] == ["AAA", "BBB"]
+
+
 def test_replay_store_replace_read_clear() -> None:
     run_id = replay_store.replace_run(_run_payload(), [_trade_row("AAA"), _trade_row("BBB")])
     payload = replay_store.latest_run()
