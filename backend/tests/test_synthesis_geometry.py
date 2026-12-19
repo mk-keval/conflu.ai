@@ -330,7 +330,8 @@ class TestInvariant3ConvictionRecalibration:
             findings=["✅ Breakout confirmed above resistance with volume"],
         )
         tv_data = {
-            "SMA20": 98.0,
+            # Near-MA entry zone keeps the structural stop below entry after D-90 P3-4 (D-lite).
+            "SMA20": 103.0,
             "SMA50": 95.0,
             "close": 105.0,
             "breakout_confirmed": True,
@@ -413,7 +414,8 @@ class TestTreasuryAssetPath:
             market_cap=30_000_000_000,
         )
         risk = _make_risk(volatility_regime="normal")
-        tv_data = {"SMA20": 100.0, "SMA50": 95.0, "close": 105.0}
+        # Near-MA pricing keeps the treasury MA anchor below the entry zone (P3-4 D-lite).
+        tv_data = {"SMA20": 102.0, "SMA50": 95.0, "close": 105.0}
         
         verdict = _synthesise(
             technical=tech, fundamental=fund, risk=risk,
