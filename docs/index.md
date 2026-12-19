@@ -17,7 +17,8 @@
 
 ## Live Decision System Audit
 
-- [D-90: Append-only live replay verification and consistency fixes](DECISIONS/D-90-live-replay-verification-and-consistency-fixes.md) — appended replay run 3 with baseline run 2 preserved; read-only T+1 rejection counterfactual; central action scoring, post-macro geometry invariant, gate-failure fallback, and boundary precision fixes. D1 `r1 >= 1.0` policy deferred. Artifacts: [replay](backtests/replay_20261218_141528.json), [counterfactual](backtests/live_rejection_counterfactual_20261218.json).
+- [D-91: Disable legacy-engine TV screener backtest endpoints](DECISIONS/D-91-disable-legacy-tv-screener-backtest-endpoints.md) — `aaceb76` disables both remaining old-engine paths: `POST /api/v1/screen/tv/backtest/external` returns 410 instead of running `ExternalBacktestEngine` (D-89 HIGH C5/C6), and `POST /api/v1/screen/tv/analyze` defaults `include_backtest=False`, rejects explicit `True` with 410, and returns `backtest: null` (D-89 HIGH C4).
+- [D-90: Append-only live replay verification and consistency fixes](DECISIONS/D-90-live-replay-verification-and-consistency-fixes.md) — appended replay run 3 with baseline run 2 preserved; read-only T+1 rejection counterfactual; central action scoring, post-macro geometry invariant, gate-failure fallback, and boundary precision fixes; D-90-8 D1 half-size conditional tier for `r1 in [0.8,1.0)` with structural T2>=2R (v0.1 only). Artifacts: [replay](backtests/replay_20261218_141528.json), [counterfactual](backtests/live_rejection_counterfactual_20261218.json).
 - [D-89: Live backtest stack audit (READ-ONLY)](DECISIONS/D-89-live-backtest-audit.md) — the source audit behind Phase 1/2/3 and the rejection/fill fix pass. Report: [LIVE_BACKTEST_AUDIT.md](audits/LIVE_BACKTEST_AUDIT.md); log: [live-backtest-audit-log.md](SESSIONS/live-backtest-audit-log.md).
 
 ## Research / Backtesting

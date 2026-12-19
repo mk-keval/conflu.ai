@@ -1,7 +1,7 @@
 # D-90: Append-only live replay verification and live-decision consistency fixes
 
 **Date:** 2026-12-18
-**Status:** Implemented and pushed; D1 half-size conditional tier implemented.
+**Status:** Implemented and pushed; D1 half-size conditional tier implemented and verified; post-D1 replay run 4 appended.
 **Branch:** `research/baseline-backtesting`
 
 **Commits:**
@@ -13,6 +13,7 @@
 | Counterfactual script | `6ae063a` | `chore(audit): add read-only rejection counterfactual analyzer` |
 | Artifacts | `088ada8` | `docs(backtests): record appended replay and rejection counterfactual` |
 | D1 half-size tier | `dc2bd90` | `feat(gate): D-90 D1 half-size conditional tier (r1 in [0.8,1.0) with structural T2>=2R)` |
+| Legacy TV endpoints disabled | `aaceb76` | `fix(api): disable legacy engines on TV screener endpoints` |
 
 **Related:** [D-89](D-89-live-backtest-audit.md), [LIVE_BACKTEST_AUDIT.md](../audits/LIVE_BACKTEST_AUDIT.md), [live-backtest-audit-log.md](../SESSIONS/live-backtest-audit-log.md), [appended replay](../backtests/replay_20261218_141528.json), [rejection counterfactual](../backtests/live_rejection_counterfactual_20261218.json)
 
@@ -108,3 +109,19 @@ The counterfactual found WST (`R/R 2.27`, `r1=0.90`, T+1 MFE +14.45% / 2.19R, no
 - The stale claude-mem D1 policy todo was marked done (implemented in `dc2bd90`).
 - Remaining open item (not part of D-90): unverified old-engine TV screener paths remain API-reachable — `POST /api/v1/screen/tv/backtest/external` (`ExternalBacktestEngine`, D-89 HIGH C5/C6) and `POST /api/v1/screen/tv/analyze` with `include_backtest=True` (old `BacktestEngine` via `DeepAnalysisOrchestrator._run_backtest`, D-89 HIGH C4). Needs a disable-vs-migrate decision.
 - Remaining verification gap: replay run 3 was produced at `6af0b6f` (before `6a73184` and `dc2bd90`); the full 10-template replay with D1 timed out (6-template/174-trade subset only).
+
+## 6. Resolution and post-D1 offline replay (2026-12-19)
+
+- **Legacy TV screener endpoints — disabled (D-91, `aaceb76`).** The user chose to disable both remaining old-engine paths rather than migrate them to the research adapter. `POST /api/v1/screen/tv/backtest/external` returns 410 `DISABLED_UNVERIFIED`; `POST /api/v1/screen/tv/analyze` defaults `include_backtest=False`, rejects explicit `True` with 410, and returns `backtest: null`. See [D-91](D-91-disable-legacy-tv-screener-backtest-endpoints.md). Focused API tests (`test_phase1_api_honesty.py`, `test_tv_screener.py`, `test_tv_engine.py`) => 63 passed; full suite => `1 failed, 1314 passed, 43 warnings`, with only the date-dependent insider-cluster test failing (Swagger UI e2e passed in this run).
+- **Full deployed-screen offline replay — run 4 appended (`code_version=aaceb76`).** The user chose to rerun the full deployed-template replay offline with no tight timeout. `python run_paper_replay.py --append --window-start 2026-08-20 --window-end 2026-10-19` completed with exit 0 using only local cached OHLCV (503 daily / 503 hourly frames loaded from `.cache/replay`; metadata was temporarily windowed to 2026-12-19 for offline serving and restored afterward; cached frames cover through 2026-12-18, a 59-day horizon past window end). All 12 deployed templates ran over 497 usable symbols: `raw=21440 -> regime-gated=662 -> deduped=616 -> rows=616`.
+- **Run 4 label:** window `2026-08-20..2026-10-19`, rules `v0.1`, `code_version=aaceb76`, `baseline_run_id=3`, costs `10 bps` fees + `5 bps` slippage, `risk_pct=1.0`, `account_value=100000.0`. Artifact: [replay_20261219_205158.json](../backtests/replay_20261219_205158.json).
+- **Run 4 result:** 616 trades, win rate `0.4140`, expectancy `+0.0104R`, profit factor `1.0208`, P&L `-$31,434.49`, avg hold `9.62` bars. The row set and summary dictionary are identical to run 3.
+
+| Run | Code version | Trades | Win rate | Expectancy R | Profit factor R | P&L USD | Avg hold bars |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 2 (baseline) | pre-fix | 371 | 0.3073 | -0.2029 | 0.6338 | -99,788.03 | 8.43 |
+| 3 (appended 2026-12-18) | `6af0b6f` | 616 | 0.4140 | +0.0104 | 1.0208 | -31,434.49 | 9.62 |
+| 4 (appended 2026-12-19) | `aaceb76` | 616 | 0.4140 | +0.0104 | 1.0208 | -31,434.49 | 9.62 |
+
+- **Preservation check:** pre-append backup `data/backups/paper_trades_pre_append_20261219.db`; `replay_runs=(2,3,4)` and `replay_trades=(2:371, 3:616, 4:616)`. Runs 2 and 3 match the backup row-for-row in both `replay_runs` and `replay_trades`; non-replay counts stayed at `paper_trades=14`, `pending_orders=21`, `rejections=186`, `workflow_runs=30` (those counts had advanced since the 2026-12-18 figures recorded in section 2).
+- **Why run 4 equals run 3:** the `v0.1` D-71 replay evaluates template signals and the conservative ATR geometry directly and does not run the live decision gate (gate plans appear only in H-09's exploratory two-arm mode). The D1 half-size tier and the consistency fixes live in the live gate/synthesis/orchestrator, so this rerun confirms determinism and no replay regression at post-D1 HEAD; D1 tier behavior remains verified by `test_gate.py` and the focused regression suite.
