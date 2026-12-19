@@ -83,7 +83,7 @@ class TestDeepAnalysisRequest:
     def test_valid_request(self) -> None:
         req = DeepAnalysisRequest(symbol="AAPL")
         assert req.timeframe == "1D"
-        assert req.include_backtest is True
+        assert req.include_backtest is False
         assert req.include_risk is True
 
     def test_symbol_required(self) -> None:

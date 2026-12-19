@@ -20,7 +20,13 @@ from backend.app.api.routers.filter_sweep import (
     run_preset_sweep_endpoint,
 )
 from backend.app.api.routers.risk import post_position_size
+from backend.app.api.routers.tv_screener import (
+    ExternalBacktestRequest,
+    deep_analyze,
+    run_external_backtest,
+)
 from backend.app.api.schemas import RiskPositionSizeRequest
+from backend.app.infrastructure.screener.tv_models import DeepAnalysisRequest
 
 
 def _call(handler: Any, *args: Any, **kwargs: Any) -> Any:
@@ -52,6 +58,57 @@ def test_filter_sweep_run_endpoints_disabled() -> None:
             _call(handler, *args)
         assert exc.value.status_code == 410
         assert exc.value.code == "DISABLED_UNVERIFIED"
+
+
+def test_tv_screener_old_engine_endpoints_disabled() -> None:
+    external_req = ExternalBacktestRequest(
+        template="52week-breakout",
+        symbols=["AAPL"],
+        start="2026-01-01",
+        end="2026-06-01",
+    )
+    for handler, args in (
+        (run_external_backtest, (external_req,)),
+        (deep_analyze, (DeepAnalysisRequest(symbol="AAPL", include_backtest=True),)),
+    ):
+        with pytest.raises(DisabledEndpointError) as exc:
+            _call(handler, *args)
+        assert exc.value.status_code == 410
+        assert exc.value.code == "DISABLED_UNVERIFIED"
+        assert "D-89" in exc.value.message
+
+
+def test_tv_screener_analyze_without_backtest_allowed() -> None:
+    class _StubEngine:
+        async def deep_analyze(
+            self,
+            symbol: str,
+            timeframe: str,
+            *,
+            tv_data: Any = None,
+            include_backtest: bool = True,
+            include_risk: bool = True,
+        ) -> dict[str, Any]:
+            assert include_backtest is False
+            return {
+                "symbol": symbol,
+                "timeframe": timeframe,
+                "confluence_score": 10,
+                "entry": 100.0,
+                "stop_loss": 95.0,
+                "targets": [110.0],
+                "backtest": None,
+                "risk": None,
+                "has_ohlcv": True,
+            }
+
+    response = _call(
+        deep_analyze,
+        DeepAnalysisRequest(symbol="AAPL"),
+        engine=_StubEngine(),
+    )
+    assert response["symbol"] == "AAPL"
+    assert response["backtest"] is None
 
 
 def test_position_size_uses_workflow_sizer_pass() -> None:

@@ -142,7 +142,9 @@ class DeepAnalysisRequest(BaseModel):
 
     symbol: str
     timeframe: str = "1D"
-    include_backtest: bool = True
+    # D-89 follow-up: deep-analysis backtest is disabled. Explicit True is
+    # rejected (410) by the API router so the legacy engine cannot run.
+    include_backtest: bool = False
     include_risk: bool = True
     tv_data: dict[str, Any] | None = None  # Fallback data from TV screener row
 
