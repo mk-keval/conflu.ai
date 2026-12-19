@@ -100,3 +100,11 @@ The counterfactual found WST (`R/R 2.27`, `r1=0.90`, T+1 MFE +14.45% / 2.19R, no
 - No schema migration was added; audit data stays in existing note/status fields.
 - No scorecard, pass bar, kill rule, or forward sample version was changed.
 - Full 10-template replay re-run with new D1 logic timed out (processing time, not network); subset verification (6 templates, 174 trades) shows D1 effect is marginal since most active templates use v0.2 family rules. D1 half-size tier affects only legacy v0.1/D1 rows.
+
+## 5. Verification revisit (2026-12-19)
+
+- All decisions and commits were verified present on `research/baseline-backtesting` at `52538a1` (clean, pushed): Phase 1/2/3 fixes, rejection/fill pass, append-only replay artifacts, rejection counterfactual, consistency fixes, and D1 half-size tier (`dc2bd90`). Focused regression suite: `133 passed`.
+- The two `test_synthesis_geometry.py` failures noted in section 3 were stale fixtures against P3-4 D-lite (not pre-existing): their extended-above-MA entry zone sat below the structural stop, which D-lite deliberately refuses. Fixtures were updated to valid near-MA pricing (`SMA20=103` breakout, `SMA20=102` treasury) while preserving the breakout conviction-floor and treasury cap/NAV-caveat checks. `test_synthesis_geometry.py` => `20 passed`; full suite => `2 failed, 1311 passed` (only the environmental Swagger UI e2e and date-dependent insider-cluster truncation remain).
+- The stale claude-mem D1 policy todo was marked done (implemented in `dc2bd90`).
+- Remaining open item (not part of D-90): unverified old-engine TV screener paths remain API-reachable — `POST /api/v1/screen/tv/backtest/external` (`ExternalBacktestEngine`, D-89 HIGH C5/C6) and `POST /api/v1/screen/tv/analyze` with `include_backtest=True` (old `BacktestEngine` via `DeepAnalysisOrchestrator._run_backtest`, D-89 HIGH C4). Needs a disable-vs-migrate decision.
+- Remaining verification gap: replay run 3 was produced at `6af0b6f` (before `6a73184` and `dc2bd90`); the full 10-template replay with D1 timed out (6-template/174-trade subset only).
